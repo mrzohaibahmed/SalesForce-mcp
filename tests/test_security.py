@@ -225,3 +225,16 @@ def test_no_config_dir_uses_bundled_defaults_and_creates_nothing(tmp_path, monke
     assert settings.seed_config_dir() == []
     cfg = settings.load_config()
     assert settings.load_playbooks(cfg)["roles"]
+
+
+def test_single_team_field_sets_profiles_and_roles(config_file, monkeypatch):
+    from pathlib import Path as P
+
+    from sales_usage_coach.settings import load_config
+
+    monkeypatch.setenv("SALES_COACH_TEAM", "EMEA SDR, Sales User")
+    monkeypatch.setenv("SALES_COACH_REPORTS_DIR", "${HOME}/Documents/Sales Usage Coach Reports")
+    cfg = load_config()
+    assert "EMEA SDR" in cfg["scope"]["roles"] and "EMEA SDR" in cfg["scope"]["profiles"]
+    assert "Sales User" in cfg["scope"]["profiles"]
+    assert cfg["reports"]["output_dir"] == str(P.home()) + "/Documents/Sales Usage Coach Reports"

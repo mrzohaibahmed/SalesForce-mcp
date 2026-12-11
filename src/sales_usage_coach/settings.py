@@ -154,7 +154,12 @@ def load_config(path: Path | None = None) -> dict:
         cfg["masking"]["mask_names"] = _truthy(env_mask)
     env_reports = env("SALES_COACH_REPORTS_DIR")
     if env_reports:
-        cfg["reports"]["output_dir"] = env_reports
+        cfg["reports"]["output_dir"] = env_reports.replace("${HOME}", str(Path.home()))
+    # One form field for the sales team: names matched against Profile OR Role.
+    team = env_list("SALES_COACH_TEAM")
+    if team:
+        cfg["scope"]["profiles"] = sorted(set(cfg["scope"].get("profiles") or []) | set(team))
+        cfg["scope"]["roles"] = sorted(set(cfg["scope"].get("roles") or []) | set(team))
     # Values from the Claude Desktop settings form (comma-separated) override config.yaml.
     for var, (section, key) in LIST_OVERRIDES.items():
         values = env_list(var)

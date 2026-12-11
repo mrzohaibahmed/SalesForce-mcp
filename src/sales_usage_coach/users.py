@@ -4,8 +4,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .settings import ConfigError
-from .sf import ReadOnlySalesforce, id_list, soql_list
+from .settings import env
+from .sf import ReadOnlySalesforce, id_list, soql_list, soql_str
 
 
 class UserNotFound(Exception):
@@ -65,8 +65,8 @@ class Scope:
             if not self.masked and rep.name.lower() == low:
                 return rep
         raise UserNotFound(
-            f"'{ident}' is not an active user in the configured sales scope. "
-            "Use list_sales_users to see who is in scope."
+            f"'{ident}' is not an active user in scope. "
+            "Use list_sales_users to see who is reviewed."
         )
 
     def direct_reports(self, manager_id: str) -> list[Rep]:
@@ -93,14 +93,9 @@ def load_scope(sf: ReadOnlySalesforce, cfg: dict, playbooks: dict) -> Scope:
     profiles = [p for p in scope_cfg.get("profiles") or [] if p]
     roles = [r for r in scope_cfg.get("roles") or [] if r]
     groups = [g for g in scope_cfg.get("public_groups") or [] if g]
-    if not (profiles or roles or groups):
-        raise ConfigError(
-            "No sales scope configured. In Claude Desktop open Settings > Extensions > Sales Usage "
-            "Coach and fill in 'Sales team Profiles' and/or 'Sales team Roles', so the server only "
-            "looks at the sales team."
-        )
     notes: list[str] = []
     conditions = []
+    all_users = not (profiles or roles or groups)
     if profiles:
         conditions.append(f"Profile.Name IN {soql_list(profiles)}")
     if roles:
@@ -116,12 +111,21 @@ def load_scope(sf: ReadOnlySalesforce, cfg: dict, playbooks: dict) -> Scope:
             conditions.append(f"Id IN {id_list(user_ids)}")
         elif not (profiles or roles):
             notes.append("The configured public group(s) have no direct user members.")
-    if not conditions:
+    if not conditions and not all_users:
         return Scope([], bool(cfg["masking"]["mask_names"]), notes)
+    # Only real people: active, full-license (Standard) users. Portal, guest and automated users
+    # have other UserTypes. The integration user the tool logs in as is never reviewed.
+    where = "IsActive = true AND UserType = 'Standard'"
+    integration_user = env("SF_USERNAME")
+    if integration_user:
+        where += f" AND Username != {soql_str(integration_user)}"
+    if all_users:
+        notes.append("All active users are in scope (no profile/role filter configured).")
+    else:
+        where += " AND (" + " OR ".join(conditions) + ")"
     rows = sf.query(
         "SELECT Id, Name, Username, Profile.Name, UserRole.Name, ManagerId, Manager.Name, LastLoginDate, TimeZoneSidKey "
-        "FROM User WHERE IsActive = true AND UserType = 'Standard' AND (" + " OR ".join(conditions) + ") "
-        "ORDER BY Id"
+        f"FROM User WHERE {where} ORDER BY Id"
     )
     reps = []
     for r in rows:

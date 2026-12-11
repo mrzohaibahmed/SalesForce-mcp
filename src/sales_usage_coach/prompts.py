@@ -38,6 +38,14 @@ system and its numbers, never the person's character or effort. Missing data is 
 3. For each rep {which}, call `evaluate_rep(user, days={days})`. Use the rep's `playbook.role`
    to pick the matching expectations. Call `compare_periods` when a trend would change the advice.
 
+## Users with role "other_user"
+All active users are reviewed, not only sales. A user whose role is `other_user` has no sales
+role: check them only against practices the document states for all users (e.g. log in daily,
+no overdue tasks). If the document has none, describe how they use Salesforce (logins,
+activity, objects) with no verdict, and keep them out of the "Top 3 team-wide issues" unless the
+document's all-user practices apply. If someone looks like a salesperson but is `other_user`
+(e.g. owns many opportunities), point that out: their Role name may need adding to the rules.
+
 ## Per rep, write
 **<Rep> — <role> — Verdict: Using as intended | Partially | Not as intended**
 - For each verifiable expectation: Met / Not met, with the document page and the number,

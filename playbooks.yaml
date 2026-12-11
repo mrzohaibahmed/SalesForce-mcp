@@ -26,6 +26,12 @@ roles:
     name: Sales Manager
     intended_use: "As defined for Sales Managers in the sales practices document."
     metrics: {}
+  other_user:
+    name: Other user
+    intended_use: >
+      Not a sales role. Check only the practices the document sets for all users; otherwise
+      describe how the user works in Salesforce without a verdict.
+    metrics: {}
 
 # Maps users to a role. Checked in this order; first match wins.
 role_mapping:
@@ -44,5 +50,5 @@ role_mapping:
     - {field: role, contains: "Director", playbook: sales_manager}
     - {field: role, contains: "VP", playbook: sales_manager}
     - {field: profile, contains: "Manager", playbook: sales_manager}
-  # Used when no rule matches.
-  default: account_executive
+  # Users whose Role/Profile matches no rule (e.g. finance, support) are "Other user".
+  default: other_user

@@ -2,8 +2,8 @@
   "manifest_version": "0.4",
   "name": "sales-usage-coach",
   "display_name": "Sales Usage Coach",
-  "version": "0.5.0",
-  "description": "Read-only review of how each sales rep uses Salesforce against their role playbook.",
+  "version": "0.7.0",
+  "description": "Read-only review of how each Salesforce user works against your sales practices document.",
   "long_description": "Connects to Salesforce as a dedicated, read-only integration user (OAuth client credentials) and returns aggregated usage metrics per rep: adoption, activity, lead handling, pipeline hygiene, stage discipline and outcomes, scored against editable role playbooks (SDR, Account Executive, Account Manager, Sales Manager). Only SOQL SELECT queries are made. No email bodies, notes or customer contact details are returned, and rep names can be masked. Everything is configured in this settings form; reps are judged against the sales practices document you choose here.",
   "author": {
     "name": "Sales Usage Coach maintainers"
@@ -35,26 +35,15 @@
         "SF_CLIENT_SECRET": "${user_config.sf_client_secret}",
         "SF_USERNAME": "${user_config.sf_username}",
         "SF_DOMAIN": "${user_config.sf_domain}",
-        "SALES_COACH_REPORTS_DIR": "${user_config.reports_dir}",
-        "MASK_NAMES": "${user_config.mask_names}",
-        "SALES_COACH_PROFILES": "${user_config.sales_profiles}",
-        "SALES_COACH_ROLES": "${user_config.sales_roles}",
-        "SALES_COACH_GROUPS": "${user_config.sales_groups}",
-        "SALES_COACH_RENEWAL_TYPES": "${user_config.renewal_types}",
-        "SALES_COACH_UPSELL_TYPES": "${user_config.upsell_types}",
-        "SALES_COACH_LEAD_CLOSED_STATUSES": "${user_config.lead_closed_statuses}",
         "SALES_COACH_PRACTICES_FILE": "${user_config.practices_file}",
-        "SALES_COACH_SDR_ROLES": "${user_config.sdr_roles}",
-        "SALES_COACH_AE_ROLES": "${user_config.ae_roles}",
-        "SALES_COACH_AM_ROLES": "${user_config.am_roles}",
-        "SALES_COACH_MANAGER_ROLES": "${user_config.manager_roles}"
+        "SALES_COACH_REPORTS_DIR": "${HOME}/Documents/Sales Usage Coach Reports"
       }
     }
   },
   "tools": [
     {
       "name": "list_sales_users",
-      "description": "Active users in the configured sales scope with Profile, Role, Manager, LastLoginDate and mapped playbook role."
+      "description": "All active users that are reviewed (except the integration user) with Profile, Role, Manager, LastLoginDate and detected role."
     },
     {
       "name": "get_adoption",
@@ -106,7 +95,7 @@
     },
     {
       "name": "save_report",
-      "description": "Save a markdown report to the configured reports folder (only when explicitly asked)."
+      "description": "Save a markdown report to Documents\\Sales Usage Coach Reports (only when explicitly asked)."
     }
   ],
   "prompts": [
@@ -147,84 +136,11 @@
       "description": "Username of the dedicated read-only integration user (the Connected App's Run As user). The server refuses to run as anyone else.",
       "required": true
     },
-    "sales_profiles": {
-      "type": "string",
-      "title": "Sales team Profiles",
-      "description": "Comma-separated Profile names of your sales users, exactly as in Salesforce, e.g. Sales User, Sales Manager. Fill in this and/or Sales team Roles.",
-      "required": false
-    },
-    "sales_roles": {
-      "type": "string",
-      "title": "Sales team Roles",
-      "description": "Comma-separated Role names of your sales users, exactly as in Salesforce, e.g. EMEA SDR, Account Executive, Sales Manager.",
-      "required": false
-    },
-    "sales_groups": {
-      "type": "string",
-      "title": "Sales public groups (optional)",
-      "description": "Comma-separated public group API names whose direct members are sales users.",
-      "required": false
-    },
-    "sdr_roles": {
-      "type": "string",
-      "title": "SDR Roles (optional)",
-      "description": "Comma-separated Salesforce Role or Profile names of your SDRs/BDRs, e.g. Inside Sales, BDR Team. Leave empty to detect from names containing SDR/BDR, Account Executive, Account Manager, Manager/Director/VP.",
-      "required": false
-    },
-    "ae_roles": {
-      "type": "string",
-      "title": "Account Executive Roles (optional)",
-      "description": "Comma-separated Role or Profile names of your Account Executives. Leave empty to detect from names containing SDR/BDR, Account Executive, Account Manager, Manager/Director/VP.",
-      "required": false
-    },
-    "am_roles": {
-      "type": "string",
-      "title": "Account Manager Roles (optional)",
-      "description": "Comma-separated Role or Profile names of your Account Managers / Customer Success. Leave empty to detect from names containing SDR/BDR, Account Executive, Account Manager, Manager/Director/VP.",
-      "required": false
-    },
-    "manager_roles": {
-      "type": "string",
-      "title": "Sales Manager Roles (optional)",
-      "description": "Comma-separated Role or Profile names of your sales managers. Leave empty to detect from names containing SDR/BDR, Account Executive, Account Manager, Manager/Director/VP.",
-      "required": false
-    },
-    "renewal_types": {
-      "type": "string",
-      "title": "Renewal Opportunity Types (optional)",
-      "description": "Comma-separated Opportunity Type values that mean renewal, e.g. Renewal.",
-      "required": false
-    },
-    "upsell_types": {
-      "type": "string",
-      "title": "Upsell Opportunity Types (optional)",
-      "description": "Comma-separated Opportunity Type values that mean upsell, e.g. Existing Customer - Upgrade.",
-      "required": false
-    },
-    "lead_closed_statuses": {
-      "type": "string",
-      "title": "Closed Lead Statuses (optional)",
-      "description": "Comma-separated Lead Status values meaning closed without converting. Default: Closed - Not Converted.",
-      "required": false
-    },
     "practices_file": {
       "type": "file",
       "title": "Sales practices document (PDF)",
       "description": "The PDF (or .txt/.md) that defines how sales users are expected to use Salesforce. Every rep is reviewed against it. Must be a text-based PDF (not a scanned image). Read-only; the file is never changed.",
       "required": true
-    },
-    "reports_dir": {
-      "type": "directory",
-      "title": "Reports folder (optional)",
-      "description": "Where save_report writes markdown reports. Leave empty to disable saving.",
-      "required": false
-    },
-    "mask_names": {
-      "type": "boolean",
-      "title": "Mask rep names",
-      "description": "Replace rep names with Rep 01, Rep 02, ... in all output.",
-      "default": false,
-      "required": false
     }
   },
   "compatibility": {

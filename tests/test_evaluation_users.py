@@ -2,7 +2,6 @@ import pytest
 from conftest import MGR, U1, U2
 
 from sales_usage_coach.evaluation import METRICS, score, scorecard, trend
-from sales_usage_coach.settings import ConfigError
 from sales_usage_coach.users import Rep, Scope, UserNotFound, apply_labels, load_scope, map_playbook
 
 
@@ -86,13 +85,23 @@ def test_public_hides_username_when_masked():
     assert rep.public(False)["rep"] == "Alice"
 
 
-def test_scope_requires_config(fake_sf, cfg, playbooks):
+def test_no_scope_means_all_active_users_minus_integration_user(fake_sf, cfg, playbooks, monkeypatch):
     cfg["scope"] = {"profiles": [], "roles": [], "public_groups": []}
-    with pytest.raises(ConfigError, match="No sales scope"):
-        load_scope(fake_sf, cfg, playbooks)
+    monkeypatch.setenv("SF_USERNAME", "coach.integration@x.com")
+    fake_sf.route("FROM User", [
+        {"Id": U1, "Name": "Fay Finance", "Username": "fay@x.com", "Profile": {"Name": "Standard User"},
+         "UserRole": {"Name": "Accountant"}, "ManagerId": None, "Manager": None, "LastLoginDate": None},
+    ])
+    scope = load_scope(fake_sf, cfg, playbooks)
+    q = fake_sf.calls[-1]
+    assert "IsActive = true AND UserType = 'Standard'" in q
+    assert "Username != 'coach.integration@x.com'" in q
+    assert "Profile.Name IN" not in q and "UserRole.Name IN" not in q
+    assert any("All active users" in n for n in scope.notes)
 
 
-def test_scope_query_with_group_members(fake_sf, cfg, playbooks):
+def test_scope_query_with_group_members(fake_sf, cfg, playbooks, monkeypatch):
+    monkeypatch.delenv("SF_USERNAME", raising=False)
     cfg["scope"] = {"profiles": ["Sales User"], "roles": [], "public_groups": ["Sales_Team"]}
     fake_sf.route("FROM GroupMember", [{"UserOrGroupId": U1}, {"UserOrGroupId": "00GA00000000001AAA"}])
     fake_sf.route("FROM User", [
@@ -105,6 +114,7 @@ def test_scope_query_with_group_members(fake_sf, cfg, playbooks):
     assert "IsActive = true" in user_q
     assert scope.reps[0].playbook == "sdr"
     assert any("Nested groups" in n for n in scope.notes)
+    assert "Username !=" not in user_q  # no integration user configured in this test
 
 
 def test_shipped_playbooks_role_mapping_only():
@@ -115,6 +125,8 @@ def test_shipped_playbooks_role_mapping_only():
 
     shipped = yaml.safe_load((ROOT / "playbooks.yaml").read_text(encoding="utf-8"))
     assert all(r["metrics"] == {} for r in shipped["roles"].values())
+    assert shipped["role_mapping"]["default"] == "other_user"
+    assert map_playbook("Standard User", "Accountant", "f@x.com", shipped) == "other_user"
     load_playbooks({"playbooks_file": str(ROOT / "playbooks.yaml"), "_dir": str(ROOT)})  # still valid
     assert map_playbook("Sales User", "EMEA SDR", "a@x.com", shipped) == "sdr"
 

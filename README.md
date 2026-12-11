@@ -82,7 +82,7 @@ leaks, as long as you don't add the optional Manage Users permission.
 | Permission | Why | Required? |
 |---|---|---|
 | API Enabled | All access is via the REST API | Yes |
-| View All Users | See every sales rep when user sharing is on | If user sharing is enabled |
+| View All Users | See every user (all active users are reviewed) | Yes |
 | View Setup and Configuration | Read `GroupMember` when scoping by public group | Only if `scope.public_groups` is used |
 | View Event Log Files | Report and dashboard views, report exports | Optional (needs the Event Monitoring licence) |
 | Manage Users | Salesforce gates reading **other users'** `LoginHistory` behind it | Optional, see note |
@@ -264,19 +264,22 @@ start needs internet access to download them.
    ```
 2. Drag `dist\sales-usage-coach.mcpb` onto **Claude Desktop → Settings → Extensions**
    (or use Advanced settings → Install Extension...).
-3. Fill in the settings form. Everything is configured here; there are no files to edit.
-   - Salesforce My Domain (e.g. `yourcompany--uat.sandbox.my`, sandbox first)
-   - Consumer key
-   - Consumer secret (stored by Claude Desktop in Windows Credential Manager, not in a file)
-   - Integration username
-   - **Sales team Profiles** and/or **Sales team Roles** (comma-separated, exactly as in Salesforce)
-   - Optional: SDR, Account Executive, Account Manager and Sales Manager Role names, if your
-     Role names don't contain SDR/BDR, Account Executive, Account Manager or Manager/Director/VP
-   - Optional: renewal/upsell Opportunity Types and closed Lead statuses
-   - **Sales practices document** (required): a text-based PDF (or .txt/.md) describing
-     how sales users are expected to use Salesforce. Every rep is reviewed against it.
-   - Optional reports folder
-   - Mask names
+3. Fill in the settings form. It has five fields, all required, and there are no files to edit:
+   - **Salesforce My Domain** (e.g. `yourcompany--uat.sandbox.my`, sandbox first)
+   - **Connected App consumer key**
+   - **Connected App consumer secret** (stored by Claude Desktop in Windows Credential Manager)
+   - **Integration username**
+   - **Sales practices document (PDF)**: text-based PDF (or .txt/.md); users are reviewed
+     against it.
+
+   Everything else is automatic:
+   - **Who is reviewed:** every active, full-license (Standard) user, except the integration
+     user. Portal, guest and automated users are skipped.
+   - **Each user's role** comes from Role names containing SDR/BDR, Account Executive,
+     Account Manager, or Manager/Director/VP. Everyone else is **Other user**: checked only
+     against practices the PDF sets for all users, otherwise described without a verdict.
+   - Measurement definitions come from the PDF.
+   - Saved reports go to `Documents\Sales Usage Coach Reports`, only when you ask.
 4. Enable the extension. To change anything later, open the extension's settings in Claude
    Desktop and edit the form.
 

@@ -27,3 +27,10 @@ def test_manifest_secret_is_sensitive_and_env_wired():
     assert server["mcp_config"]["args"] == ["run", "--frozen", "--no-dev", "--directory", "${__dirname}", server["entry_point"]]
     assert (ROOT / server["entry_point"]).exists()
     assert "config_dir" not in uc and "SALES_COACH_CONFIG_DIR" not in env   # form-only setup
+
+
+def test_form_has_only_required_fields():
+    manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+    uc = manifest["user_config"]
+    assert list(uc) == ["sf_domain", "sf_client_id", "sf_client_secret", "sf_username", "practices_file"]
+    assert all(f["required"] is True for f in uc.values())

@@ -29,7 +29,7 @@ coach = Coach()
 
 @mcp.tool()
 def list_sales_users() -> dict:
-    """Active users in the configured sales scope with Profile, Role, Manager, LastLoginDate and mapped playbook role."""
+    """All active users that are reviewed (every active full-license user except the integration user, unless a scope is configured), with Profile, Role, Manager, LastLoginDate and detected role (sdr, account_executive, account_manager, sales_manager or other_user)."""
     return coach.list_sales_users()
 
 
