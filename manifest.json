@@ -1,0 +1,164 @@
+{
+  "manifest_version": "0.4",
+  "name": "sales-usage-coach",
+  "display_name": "Sales Usage Coach",
+  "version": "0.1.0",
+  "description": "Read-only review of how each sales rep uses Salesforce against their role playbook.",
+  "long_description": "Connects to Salesforce as a dedicated, read-only integration user (OAuth client credentials) and returns aggregated usage metrics per rep: adoption, activity, lead handling, pipeline hygiene, stage discipline and outcomes, scored against editable role playbooks (SDR, Account Executive, Account Manager, Sales Manager). Only SOQL SELECT queries are made. No email bodies, notes or customer contact details are returned, and rep names can be masked. config.yaml and playbooks.yaml live in a folder you choose, so you can change scope and targets without reinstalling.",
+  "author": {
+    "name": "Sales Usage Coach maintainers"
+  },
+  "license": "Proprietary",
+  "keywords": [
+    "salesforce",
+    "sales",
+    "crm",
+    "coaching",
+    "read-only"
+  ],
+  "server": {
+    "type": "uv",
+    "entry_point": "main.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--frozen",
+        "--no-dev",
+        "--directory",
+        "${__dirname}",
+        "main.py"
+      ],
+      "env": {
+        "PYTHONUTF8": "1",
+        "SF_CLIENT_ID": "${user_config.sf_client_id}",
+        "SF_CLIENT_SECRET": "${user_config.sf_client_secret}",
+        "SF_USERNAME": "${user_config.sf_username}",
+        "SF_DOMAIN": "${user_config.sf_domain}",
+        "SALES_COACH_CONFIG_DIR": "${user_config.config_dir}",
+        "SALES_COACH_REPORTS_DIR": "${user_config.reports_dir}",
+        "SALES_COACH_DEFAULTS_DIR": "${__dirname}",
+        "MASK_NAMES": "${user_config.mask_names}"
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "list_sales_users",
+      "description": "Active users in the configured sales scope with Profile, Role, Manager, LastLoginDate and mapped playbook role."
+    },
+    {
+      "name": "get_adoption",
+      "description": "Login days, failed logins, web vs mobile; report/dashboard views and exports if Event Monitoring is available."
+    },
+    {
+      "name": "get_activity_summary",
+      "description": "Calls, emails and meetings per week, task status, % linked to Opportunity/Account/Lead, account coverage."
+    },
+    {
+      "name": "get_lead_handling",
+      "description": "Speed to lead, leads never contacted, stale open leads and conversion rate."
+    },
+    {
+      "name": "get_pipeline_hygiene",
+      "description": "Open opps past close date, with no recent activity, missing required fields or without contact roles."
+    },
+    {
+      "name": "get_stage_discipline",
+      "description": "Average days per stage, skipped and backward stage moves, close-date pushes and amount changes."
+    },
+    {
+      "name": "get_outcomes",
+      "description": "Win rate, won/lost, average deal size, sales cycle, new/renewal/upsell split and forecast accuracy."
+    },
+    {
+      "name": "get_role_playbook",
+      "description": "Intended use and metric targets for a playbook role."
+    },
+    {
+      "name": "evaluate_rep",
+      "description": "Full metric snapshot for one rep with their playbook and a meets/below/above scorecard."
+    },
+    {
+      "name": "team_summary",
+      "description": "One compact row per rep sorted by number of gaps, plus the most common team gaps."
+    },
+    {
+      "name": "compare_periods",
+      "description": "This period vs the previous one for each metric: improved, worsened or flat."
+    },
+    {
+      "name": "save_report",
+      "description": "Save a markdown report to the configured reports folder (only when explicitly asked)."
+    }
+  ],
+  "prompts": [
+    {
+      "name": "sales_usage_review",
+      "description": "Per-rep verdict (Using as intended / Partially / Not as intended), strengths, gaps with numbers, coaching actions, team table and top 3 team-wide issues.",
+      "arguments": [
+        "days",
+        "rep",
+        "team"
+      ],
+      "text": "Review how the sales team uses Salesforce over the last ${arguments.days} days using the sales-usage-coach tools, following the sales_usage_review format."
+    }
+  ],
+  "user_config": {
+    "sf_domain": {
+      "type": "string",
+      "title": "Salesforce My Domain",
+      "description": "Your My Domain without https:// and .salesforce.com, e.g. yourcompany.my (production) or yourcompany--uat.sandbox.my (sandbox). The client-credentials flow does not work with 'login' or 'test'.",
+      "required": true
+    },
+    "sf_client_id": {
+      "type": "string",
+      "title": "Connected App consumer key",
+      "description": "Consumer Key of the Connected App (or External Client App) with the client-credentials flow enabled.",
+      "required": true
+    },
+    "sf_client_secret": {
+      "type": "string",
+      "title": "Connected App consumer secret",
+      "description": "Consumer Secret. Stored securely by Claude Desktop in the OS credential store.",
+      "sensitive": true,
+      "required": true
+    },
+    "sf_username": {
+      "type": "string",
+      "title": "Integration username",
+      "description": "Username of the dedicated read-only integration user (the Connected App's Run As user). The server refuses to run as anyone else.",
+      "required": true
+    },
+    "config_dir": {
+      "type": "directory",
+      "title": "Config folder",
+      "description": "Folder holding config.yaml and playbooks.yaml. Defaults are copied here on first run if missing and are never overwritten; edit them any time without reinstalling.",
+      "default": "${DOCUMENTS}/Sales Usage Coach",
+      "required": true
+    },
+    "reports_dir": {
+      "type": "directory",
+      "title": "Reports folder (optional)",
+      "description": "Where save_report writes markdown reports. Leave empty to disable saving.",
+      "required": false
+    },
+    "mask_names": {
+      "type": "boolean",
+      "title": "Mask rep names",
+      "description": "Replace rep names with Rep 01, Rep 02, ... in all output.",
+      "default": false,
+      "required": false
+    }
+  },
+  "compatibility": {
+    "platforms": [
+      "win32",
+      "darwin",
+      "linux"
+    ],
+    "runtimes": {
+      "python": ">=3.11"
+    }
+  }
+}

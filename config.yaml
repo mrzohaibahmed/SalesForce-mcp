@@ -1,0 +1,53 @@
+# sales-usage-coach configuration. Edit freely; it is re-read on every tool call.
+
+# Default look-back window (days) when a tool is called without `days`.
+period_days: 30
+
+# Which users count as the sales team. A user is in scope if they are active and match
+# ANY of these (exact names, case-sensitive as in Salesforce). At least one list must be set.
+scope:
+  profiles: []          # e.g. ["Sales User", "Sales Manager"]
+  roles: []             # e.g. ["EMEA AE", "SDR Team"]
+  public_groups: []     # Group API (Developer) names, e.g. ["Sales_Team"]. Direct members only.
+
+# Thresholds used when computing metrics (playbook targets live in playbooks.yaml).
+stale_opp_days: 14            # open opp with no activity for this many days = stale
+stale_lead_days: 30           # open, unconverted lead older than this = stale
+lead_sla_hours: 24            # used for "% of leads touched within SLA"
+
+leads:
+  # Empty = all leads. Otherwise only these LeadSource values are measured.
+  lead_sources: []
+  # Lead statuses that mean "closed without converting" (Salesforce default shown).
+  closed_statuses: ["Closed - Not Converted"]
+
+opportunity:
+  # Fields that must be filled on every open opportunity (API names).
+  required_fields: [Amount, NextStep, CloseDate]
+  # Opportunity.Type values that identify renewals and upsells (Account Manager playbook).
+  # Salesforce's default picklist has no "Renewal" value: set these to match your org.
+  # Values that don't exist in your org are reported back as config warnings.
+  renewal_types: ["Existing Customer - Replacement", "Renewal"]
+  upsell_types: ["Existing Customer - Upgrade", "Upsell"]
+  # Leave empty to read the stage order from the org (OpportunityStage.SortOrder).
+  stage_order: []
+
+event_monitoring:
+  enabled: true
+  max_files: 120              # cap on EventLogFile downloads per tool call
+
+evaluation:
+  # A metric with a minimum target is marked "above" when it beats the target by this %.
+  above_margin_pct: 20
+
+masking:
+  mask_names: false           # MASK_NAMES in .env overrides this
+
+reports:
+  # Folder for save_report. Empty = saving disabled. SALES_COACH_REPORTS_DIR overrides.
+  output_dir: ""
+
+playbooks_file: playbooks.yaml
+
+salesforce:
+  api_version: "62.0"

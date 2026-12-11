@@ -1,0 +1,25 @@
+# Never ship secrets, reports or local state
+.env
+.env.*
+*.pem
+*.key
+reports/
+*.mcpb
+
+# The uv server type must not bundle a venv or packages: Claude Desktop installs the
+# dependencies from pyproject.toml / uv.lock on the user's machine.
+.venv/
+venv/
+server/
+__pycache__/
+*.pyc
+.pytest_cache/
+.claude/
+.vscode/
+node_modules/
+
+# Build output and development only
+build/
+dist/
+scripts/
+tests/

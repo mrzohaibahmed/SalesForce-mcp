@@ -1,0 +1,203 @@
+"""Read-only guarantees, secret handling, error translation and report writing."""
+import logging
+import re
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+from simple_salesforce import exceptions as sfe
+
+from sales_usage_coach import reports, sf as sfmod
+from sales_usage_coach.settings import ConfigError, RedactSecretsFilter
+from sales_usage_coach.sf import AuthError, ReadOnlySalesforce, SalesforceAccessError, _token_url, soql_str
+
+SRC = Path(__file__).resolve().parents[1] / "src" / "sales_usage_coach"
+
+
+def _client(mock):
+    return ReadOnlySalesforce(lambda: (mock, "005A00000000001AAA"))
+
+
+def test_only_select_allowed():
+    ro = _client(MagicMock())
+    for bad in ("DELETE FROM Lead", "  update x", "INSERT", ""):
+        with pytest.raises(ValueError):
+            ro.query(bad)
+
+
+def test_source_has_no_write_calls():
+    """No module may call write/Apex APIs; only sf.py touches the raw client, and only via GET-style calls."""
+    forbidden = re.compile(
+        r"\.(create|upsert|undelete|apexecute|restful|bulk2?|deploy|toolingexecute|insert|submit)\s*\("
+        r"|session\.(post|patch|put|delete|request)\(|method\s*=\s*['\"](POST|PATCH|PUT|DELETE)",
+        re.I,
+    )
+    for path in SRC.glob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        for i, line in enumerate(text.splitlines(), 1):
+            assert not forbidden.search(line), f"{path.name}:{i}: {line.strip()}"
+        if path.name != "sf.py":
+            assert "from simple_salesforce import Salesforce" not in text, path.name
+            assert "requests.post" not in text, path.name
+    sf_text = (SRC / "sf.py").read_text(encoding="utf-8")
+    # every attribute used on the raw client
+    used = set(re.findall(r"self\._client\(\)\.(\w+)", sf_text)) | set(re.findall(r"\bsf\.(\w+)", sf_text))
+    used |= {"<sobject>.describe"} if "getattr(self._client(), sobject).describe()" in sf_text else set()
+    assert used <= {"query_all", "base_url", "headers", "session", "<sobject>.describe"}, used
+    assert "sf.session.get(" in sf_text and len(re.findall(r"requests\.post\(", sf_text)) == 1  # OAuth token only
+
+
+def test_no_sensitive_fields_queried():
+    """Aggregates only: never select bodies, notes, subjects or contact details."""
+    banned = re.compile(r"\b(Description|Subject|Body|TextBody|HtmlBody|Email|Phone|MobilePhone|Comments|Title)\b")
+    text = "\n".join(p.read_text(encoding="utf-8") for p in SRC.glob("*.py"))
+    for soql in re.findall(r'"SELECT[^"]*"', text):
+        assert not banned.search(soql), soql
+
+
+def test_soql_injection_quoting():
+    assert soql_str("O'Brien\\x") == "'O\\'Brien\\\\x'"
+    with pytest.raises(ValueError):
+        sfmod.id_list(["005' OR Id != '"])
+    with pytest.raises(ConfigError):
+        sfmod.check_field("Amount FROM User--")
+
+
+def test_error_translation_gives_permission_hint():
+    mock = MagicMock()
+    mock.query_all.side_effect = sfe.SalesforceMalformedRequest(
+        "url", 400, "Lead", [{"errorCode": "INVALID_TYPE", "message": "sObject type 'Lead' is not supported."}]
+    )
+    with pytest.raises(SalesforceAccessError) as err:
+        _client(mock).query("SELECT Id FROM Lead")
+    assert err.value.code == "INVALID_TYPE"
+    assert "permission set" in str(err.value) and "Lead" in str(err.value)
+
+
+def test_expired_session_reconnects_once():
+    mock = MagicMock()
+    mock.query_all.side_effect = [sfe.SalesforceExpiredSession("u", 401, "x", "expired"), {"records": [{"attributes": {}, "Id": "1"}]}]
+    connects = []
+
+    def connector():
+        connects.append(1)
+        return mock, "005A00000000001AAA"
+
+    ro = ReadOnlySalesforce(connector)
+    assert ro.query("SELECT Id FROM Lead") == [{"Id": "1"}]
+    assert len(connects) == 2
+
+
+def test_identity_must_match_integration_user():
+    mock = MagicMock()
+    mock.query_all.return_value = {"records": [{"Username": "someone.else@x.com"}]}
+    ro = ReadOnlySalesforce(lambda: (mock, "005A00000000001AAA"), expected_username="integration@x.com")
+    with pytest.raises(AuthError, match="does not match"):
+        ro.query("SELECT Id FROM Lead")
+
+
+def test_missing_credentials_message_has_no_secret(monkeypatch):
+    monkeypatch.delenv("SF_CLIENT_ID", raising=False)
+    monkeypatch.setenv("SF_CLIENT_SECRET", "supersecretvalue")
+    monkeypatch.setattr(sfmod, "get_secret", lambda n: None if n == "SF_CLIENT_ID" else "supersecretvalue")
+    with pytest.raises(ConfigError) as err:
+        sfmod.connect_client_credentials("62.0")
+    assert "SF_CLIENT_ID" in str(err.value) and "supersecretvalue" not in str(err.value)
+
+
+def test_login_failure_message_has_no_secret(monkeypatch):
+    monkeypatch.setattr(sfmod, "get_secret", lambda n: {"SF_CLIENT_ID": "cid123456", "SF_CLIENT_SECRET": "sekret123456"}[n])
+    monkeypatch.setenv("SF_DOMAIN", "login")
+    resp = MagicMock(status_code=400)
+    resp.json.return_value = {"error": "invalid_grant", "error_description": "request not supported on this domain"}
+    monkeypatch.setattr(sfmod.requests, "post", lambda *a, **k: resp)
+    with pytest.raises(AuthError) as err:
+        sfmod.connect_client_credentials("62.0")
+    assert "My Domain" in str(err.value)
+    assert "sekret123456" not in str(err.value) and "cid123456" not in str(err.value)
+
+
+def test_token_url():
+    assert _token_url("acme.my") == "https://acme.my.salesforce.com/services/oauth2/token"
+    assert _token_url("acme--uat.sandbox.my") == "https://acme--uat.sandbox.my.salesforce.com/services/oauth2/token"
+    assert _token_url("login") == "https://login.salesforce.com/services/oauth2/token"
+    with pytest.raises(ConfigError):
+        _token_url("http://acme.my.salesforce.com")
+
+
+def test_redaction_filter():
+    f = RedactSecretsFilter(["tok_ABCDEF123"])
+    rec = logging.LogRecord("x", logging.INFO, "", 0, "token=%s", ("tok_ABCDEF123",), None)
+    f.filter(rec)
+    assert rec.getMessage() == "token=***"
+
+
+def test_event_log_id_validated():
+    ro = _client(MagicMock())
+    with pytest.raises(ValueError):
+        ro.download_event_log("../../sobjects/User")
+
+
+# ------------------------------------------------------------------ reports
+
+def test_report_disabled_without_folder():
+    with pytest.raises(ConfigError, match="disabled"):
+        reports.save_report({"reports": {"output_dir": ""}}, "a", "x")
+
+
+def test_report_written_and_sanitised(tmp_path):
+    cfg = {"reports": {"output_dir": str(tmp_path / "out")}}
+    res = reports.save_report(cfg, "Team review Dec", "# Hi")
+    assert Path(res["saved"]).read_text(encoding="utf-8") == "# Hi"
+    assert res["saved"].endswith("Team review Dec.md")
+    for bad in ("../evil", "..\\evil", "/etc/passwd", "a/b"):
+        with pytest.raises(ValueError):
+            reports.save_report(cfg, bad, "x")
+    with pytest.raises(FileExistsError):
+        reports.save_report(cfg, "Team review Dec", "again")
+    reports.save_report(cfg, "Team review Dec", "again", overwrite=True)
+
+
+def test_reserved_report_names_rejected(tmp_path):
+    cfg = {"reports": {"output_dir": str(tmp_path)}}
+    for bad in ("CON", "nul.md", "COM1", "report."):
+        with pytest.raises(ValueError):
+            reports.save_report(cfg, bad, "x")
+
+
+def test_sf_username_required(monkeypatch):
+    monkeypatch.delenv("SF_USERNAME", raising=False)
+    with pytest.raises(ConfigError, match="SF_USERNAME"):
+        sfmod.build_client({"salesforce": {"api_version": "62.0"}})
+
+
+# ------------------------------------------------------------------ bundle settings
+
+def test_env_treats_blank_and_unfilled_placeholders_as_unset(monkeypatch):
+    from sales_usage_coach.settings import env
+
+    monkeypatch.setenv("X_A", "${user_config.reports_dir}")
+    monkeypatch.setenv("X_B", "   ")
+    monkeypatch.setenv("X_C", " value ")
+    assert env("X_A") is None and env("X_B") is None and env("X_C") == "value"
+
+
+def test_config_dir_resolution_and_seeding(tmp_path, monkeypatch):
+    from sales_usage_coach import settings
+
+    defaults = tmp_path / "defaults"
+    defaults.mkdir()
+    (defaults / "config.yaml").write_text("period_days: 30\n", encoding="utf-8")
+    (defaults / "playbooks.yaml").write_text("roles: {}\n", encoding="utf-8")
+    cfg_dir = tmp_path / "My Config"
+    monkeypatch.delenv("SALES_COACH_CONFIG", raising=False)
+    monkeypatch.setenv("SALES_COACH_CONFIG_DIR", str(cfg_dir))
+    monkeypatch.setenv("SALES_COACH_DEFAULTS_DIR", str(defaults))
+    assert settings.config_path() == cfg_dir / "config.yaml"
+    assert len(settings.seed_config_dir()) == 2
+    (cfg_dir / "config.yaml").write_text("period_days: 7\n", encoding="utf-8")
+    assert settings.seed_config_dir() == []                      # never overwrites edits
+    assert (cfg_dir / "config.yaml").read_text(encoding="utf-8") == "period_days: 7\n"
+    monkeypatch.setenv("SALES_COACH_CONFIG_DIR", "${user_config.config_dir}")
+    assert settings.config_path() == settings.PROJECT_ROOT / "config.yaml"
+    assert settings.seed_config_dir() == []
