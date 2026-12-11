@@ -1,7 +1,8 @@
 """The local rules.yaml: the only file the server writes besides requested reports.
 
 It lives in the folder chosen in the extension settings ('Custom rules folder',
-SALES_COACH_RULES_DIR), never inside the bundle. People edit it by hand; approve_rules adds
+SALES_COACH_RULES_DIR) or, if that is left empty, in Documents/Sales Usage Coach; never
+inside the bundle (which is replaced on every update). People edit it by hand; approve_rules adds
 or enables rules in it. It holds rule definitions only (object/field names, thresholds),
 never credentials or record data.
 """
@@ -30,17 +31,18 @@ HEADER = """\
 """
 
 
-def rules_dir(cfg: dict | None = None) -> Path | None:
-    raw = env("SALES_COACH_RULES_DIR") or ((cfg or {}).get("custom_rules_dir") or "")
+DEFAULT_DIR = "${HOME}/Documents/Sales Usage Coach"
+
+
+def rules_dir(cfg: dict | None = None) -> Path:
+    """The form's folder, else config custom_rules_dir, else Documents/Sales Usage Coach."""
+    raw = env("SALES_COACH_RULES_DIR") or ((cfg or {}).get("custom_rules_dir") or "") or DEFAULT_DIR
     raw = str(raw).replace("${HOME}", str(Path.home())).strip()
-    return Path(raw).expanduser() if raw else None
+    return Path(raw).expanduser()
 
 
-def rules_file(cfg: dict | None = None) -> Path | None:
-    folder = rules_dir(cfg)
-    if folder is None:
-        return None
-    base = folder.resolve()
+def rules_file(cfg: dict | None = None) -> Path:
+    base = rules_dir(cfg).resolve()
     target = (base / FILE_NAME).resolve()
     if target.parent != base:  # e.g. rules.yaml is a link pointing elsewhere
         raise ConfigError("rules.yaml must be a plain file inside the custom rules folder.")
@@ -50,7 +52,7 @@ def rules_file(cfg: dict | None = None) -> Path | None:
 def read_rules(cfg: dict | None = None) -> tuple[list[dict], Path | None]:
     """Raw rule dicts and the file they came from. Missing folder/file means no rules."""
     path = rules_file(cfg)
-    if path is None or not path.is_file():
+    if not path.is_file():
         return [], path
     if path.stat().st_size > MAX_BYTES:
         raise ConfigError("rules.yaml is too large (limit 256 KB).")
@@ -71,11 +73,6 @@ def read_rules(cfg: dict | None = None) -> tuple[list[dict], Path | None]:
 def write_rules(cfg: dict | None, rules: list[dict]) -> Path:
     """Atomically replace rules.yaml in the configured folder."""
     path = rules_file(cfg)
-    if path is None:
-        raise ConfigError(
-            "No custom rules folder is set. Choose a 'Custom rules folder' in the extension's settings "
-            "(Claude Desktop > Settings > Extensions > Sales Usage Coach)."
-        )
     if len(rules) > MAX_RULES:
         raise ConfigError(f"Too many rules ({len(rules)}); the limit is {MAX_RULES}.")
     text = HEADER + yaml.safe_dump({"rules": rules}, sort_keys=False, allow_unicode=True, width=100)

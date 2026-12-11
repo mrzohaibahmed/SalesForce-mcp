@@ -164,7 +164,7 @@ def approve_rules(rule_ids: list[str], overrides: dict | None = None) -> dict:
     {rule_id: {field: value}} to change name, description, target_pct, owner_field, date_field, filter,
     within_days / within_hours, enabled; an id with a full rule (object + check, source: pdf) adds a new rule
     the user approved from the sales practices document. Every rule is validated against the org first.
-    Writes only the local rules.yaml in the 'Custom rules folder'; never writes to Salesforce."""
+    Writes only the local rules.yaml in the 'Custom rules folder' (default Documents\\Sales Usage Coach); never writes to Salesforce."""
     return coach.approve_rules(rule_ids, overrides)
 
 

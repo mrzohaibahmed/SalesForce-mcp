@@ -247,13 +247,16 @@ def test_no_records_verdict_and_team_combine():
 
 # ------------------------------------------------------------------ rules.yaml store and approval
 
-def test_rules_store_requires_folder_and_writes_only_there(tmp_path, monkeypatch):
+def test_rules_folder_defaults_to_documents_and_writes_only_there(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    default = (tmp_path / "home" / "Documents" / "Sales Usage Coach" / "rules.yaml").resolve()
     monkeypatch.delenv("SALES_COACH_RULES_DIR", raising=False)
-    assert rules_store.read_rules({}) == ([], None)
-    with pytest.raises(ConfigError, match="Custom rules folder"):
-        rules_store.write_rules({}, [])
-    monkeypatch.setenv("SALES_COACH_RULES_DIR", "${user_config.rules_dir}")  # unfilled form value
-    assert rules_store.rules_file({}) is None
+    assert rules_store.read_rules({}) == ([], default)               # nothing there yet, nothing created
+    assert not default.parent.exists()
+    monkeypatch.setenv("SALES_COACH_RULES_DIR", "${user_config.rules_dir}")  # optional field left empty
+    assert rules_store.write_rules({}, [{"id": "d", "object": "Order"}]) == default
     monkeypatch.setenv("SALES_COACH_RULES_DIR", str(tmp_path / "rules"))
     path = rules_store.write_rules({}, [{"id": "a", "object": "Order"}])
     assert path == (tmp_path / "rules" / "rules.yaml").resolve()

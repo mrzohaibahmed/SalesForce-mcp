@@ -115,3 +115,9 @@ def config_file(tmp_path, monkeypatch):
     monkeypatch.delenv("MASK_NAMES", raising=False)
     monkeypatch.delenv("SALES_COACH_REPORTS_DIR", raising=False)
     return path
+
+
+@pytest.fixture(autouse=True)
+def _isolated_rules_folder(tmp_path_factory, monkeypatch):
+    """Never touch the real Documents\\Sales Usage Coach\\rules.yaml during tests."""
+    monkeypatch.setenv("SALES_COACH_RULES_DIR", str(tmp_path_factory.mktemp("rules")))

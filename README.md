@@ -213,7 +213,8 @@ no practices document is set. `evaluate_rep` then adds a scorecard: **below** (u
 
 ### Custom rules (rules.yaml)
 Custom rules check record-level practices on any object. They live in `rules.yaml` in the
-**Custom rules folder** chosen in the extension settings, never inside the bundle. Edit the
+**Custom rules folder** chosen in the extension settings (if left empty:
+`Documents\Sales Usage Coach`), never inside the bundle. Edit the
 file by hand, or let Claude propose rules and approve them. A rule only runs when
 `enabled: true`; new and suggested rules start disabled with `target_pct: 100`.
 
@@ -341,7 +342,7 @@ start needs internet access to download them.
    ```
 2. Drag `dist\sales-usage-coach.mcpb` onto **Claude Desktop → Settings → Extensions**
    (or use Advanced settings → Install Extension...).
-3. Fill in the settings form. It has six fields; only the document is optional:
+3. Fill in the settings form. Four fields are required; the last two are optional:
    - **Salesforce My Domain** (e.g. `yourcompany--uat.sandbox.my`, sandbox first)
    - **Connected App consumer key**
    - **Connected App consumer secret** (stored by Claude Desktop in Windows Credential Manager)
@@ -349,8 +350,8 @@ start needs internet access to download them.
    - **Sales practices document (optional)**: text-based PDF, Word (.docx), .txt or .md. Users
      are reviewed against it; leave it empty to use the playbook default targets. You can add it
      later.
-   - **Custom rules folder**: where `rules.yaml` lives (e.g. `Documents\Sales Usage Coach`).
-     The file is created when you first approve a rule.
+   - **Custom rules folder (optional)**: where `rules.yaml` lives. Leave it empty to use
+     `Documents\Sales Usage Coach`. The file is created when you first approve a rule.
 
    Everything else is automatic:
    - **Who is reviewed:** every active, full-license (Standard) user, except the integration

@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "sales-usage-coach",
   "display_name": "Sales Usage Coach",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Read-only review of how each Salesforce user works against your sales practices document and custom rules.",
   "long_description": "Connects to Salesforce as a dedicated, read-only integration user (OAuth client credentials) and returns aggregated usage metrics per rep: adoption, activity, lead handling, pipeline hygiene, stage discipline and outcomes, scored against editable role playbooks (SDR, Account Executive, Account Manager, Sales Manager). Only SOQL SELECT queries are made. No email bodies, notes or customer contact details are returned, and rep names can be masked. Everything is configured in this settings form. Reps are judged against your sales practices document if you add one (PDF, Word, text), otherwise against default role targets; every verdict says which source it is based on. Custom rules (rules.yaml in a folder you choose) check record-level practices on any object, such as 'every Order has a dispatch plan within 1 day'. A read-only scan of Flows, validation rules and relationships proposes rules; nothing is enabled until you approve it, and approvals are written only to your local rules.yaml, never to Salesforce.",
   "author": {
@@ -169,9 +169,9 @@
     },
     "rules_dir": {
       "type": "directory",
-      "title": "Custom rules folder",
-      "description": "Folder for rules.yaml, the custom rules file. You can edit it by hand, and approve_rules adds rules there only after you approve them. Pick a folder of your own (e.g. Documents\\Sales Usage Coach). Nothing is written to Salesforce.",
-      "required": true
+      "title": "Custom rules folder (optional)",
+      "description": "Optional. Folder for rules.yaml, the custom rules file. Leave empty to use Documents\\Sales Usage Coach. You can edit the file by hand; approve_rules adds rules there only after you approve them. Nothing is written to Salesforce.",
+      "required": false
     }
   },
   "compatibility": {
