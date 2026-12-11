@@ -32,6 +32,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "masking": {"mask_names": False},
     "reports": {"output_dir": ""},
     "playbooks_file": "playbooks.yaml",
+    "practices_file": "",
     "salesforce": {"api_version": "62.0"},
 }
 
@@ -73,6 +74,34 @@ def load_env() -> None:
 
 
 CONFIG_FILES = ("config.yaml", "playbooks.yaml")
+
+# env var -> (config section, key); set from the extension's settings form
+LIST_OVERRIDES = {
+    "SALES_COACH_PROFILES": ("scope", "profiles"),
+    "SALES_COACH_ROLES": ("scope", "roles"),
+    "SALES_COACH_GROUPS": ("scope", "public_groups"),
+    "SALES_COACH_RENEWAL_TYPES": ("opportunity", "renewal_types"),
+    "SALES_COACH_UPSELL_TYPES": ("opportunity", "upsell_types"),
+    "SALES_COACH_LEAD_CLOSED_STATUSES": ("leads", "closed_statuses"),
+}
+
+
+# playbook role -> env var set from the extension's settings form (comma-separated Role/Profile names)
+ROLE_ENV = {
+    "sdr": "SALES_COACH_SDR_ROLES",
+    "account_executive": "SALES_COACH_AE_ROLES",
+    "account_manager": "SALES_COACH_AM_ROLES",
+    "sales_manager": "SALES_COACH_MANAGER_ROLES",
+}
+
+
+def env_list(name: str) -> list[str] | None:
+    """Comma-separated env value as a list; None when not set (so config.yaml is used)."""
+    value = env(name)
+    if value is None:
+        return None
+    items = [v.strip() for v in value.split(",") if v.strip()]
+    return items or None
 
 
 def config_path() -> Path:
@@ -126,6 +155,11 @@ def load_config(path: Path | None = None) -> dict:
     env_reports = env("SALES_COACH_REPORTS_DIR")
     if env_reports:
         cfg["reports"]["output_dir"] = env_reports
+    # Values from the Claude Desktop settings form (comma-separated) override config.yaml.
+    for var, (section, key) in LIST_OVERRIDES.items():
+        values = env_list(var)
+        if values is not None:
+            cfg[section][key] = values
     days = cfg.get("period_days")
     if not isinstance(days, int) or days < 1:
         raise ConfigError("period_days must be a positive integer")
@@ -152,6 +186,17 @@ def load_playbooks(cfg: dict) -> dict:
     for user, pb in (mapping.get("users") or {}).items():
         if pb not in roles:
             raise ConfigError(f"role_mapping.users['{user}'] points to unknown playbook '{pb}'")
+    # Role names entered in the extension's settings form come first (longest name first, so
+    # "Account Manager" wins over "Manager"); they match a user's Role or Profile name.
+    form_rules = []
+    for key, var in ROLE_ENV.items():
+        if key in roles:
+            for name in env_list(var) or []:
+                form_rules += [{"field": f, "contains": name, "playbook": key} for f in ("role", "profile")]
+    if form_rules:
+        form_rules.sort(key=lambda r: -len(r["contains"]))
+        mapping["rules"] = form_rules + list(mapping.get("rules") or [])
+        data["role_mapping"] = mapping
     return data
 
 

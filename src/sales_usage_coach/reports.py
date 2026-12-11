@@ -15,8 +15,8 @@ def save_report(cfg: dict, filename: str, content: str, overwrite: bool = False)
     folder = (cfg.get("reports") or {}).get("output_dir") or ""
     if not folder:
         raise ConfigError(
-            "Report saving is disabled. Choose a 'Reports folder' in the extension's settings in "
-            "Claude Desktop, or set reports.output_dir in config.yaml (or SALES_COACH_REPORTS_DIR)."
+            "Report saving is disabled. Choose a 'Reports folder' in the extension's settings "
+            "(Claude Desktop > Settings > Extensions > Sales Usage Coach)."
         )
     name = (filename or "").strip()
     if not NAME_RE.match(name) or ".." in name:

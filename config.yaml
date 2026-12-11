@@ -49,5 +49,9 @@ reports:
 
 playbooks_file: playbooks.yaml
 
+# Optional PDF/TXT describing how sales users are expected to use Salesforce. Claude reads it
+# with get_sales_practices. The extension's "Sales practices document" setting overrides this.
+practices_file: ""
+
 salesforce:
   api_version: "62.0"

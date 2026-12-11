@@ -201,3 +201,27 @@ def test_config_dir_resolution_and_seeding(tmp_path, monkeypatch):
     monkeypatch.setenv("SALES_COACH_CONFIG_DIR", "${user_config.config_dir}")
     assert settings.config_path() == settings.PROJECT_ROOT / "config.yaml"
     assert settings.seed_config_dir() == []
+
+
+def test_settings_form_lists_override_config(config_file, monkeypatch):
+    from sales_usage_coach.settings import load_config
+
+    monkeypatch.setenv("SALES_COACH_PROFILES", " Sales User , Inside Sales ,")
+    monkeypatch.setenv("SALES_COACH_ROLES", "${user_config.sales_roles}")   # left blank in the form
+    monkeypatch.setenv("SALES_COACH_RENEWAL_TYPES", "Renewal - Annual")
+    cfg = load_config()
+    assert cfg["scope"]["profiles"] == ["Sales User", "Inside Sales"]
+    assert cfg["scope"]["roles"] == []                                      # from config.yaml
+    assert cfg["opportunity"]["renewal_types"] == ["Renewal - Annual"]
+    assert cfg["leads"]["closed_statuses"] == ["Closed - Not Converted"]
+
+
+def test_no_config_dir_uses_bundled_defaults_and_creates_nothing(tmp_path, monkeypatch):
+    from sales_usage_coach import settings
+
+    for var in ("SALES_COACH_CONFIG", "SALES_COACH_CONFIG_DIR"):
+        monkeypatch.delenv(var, raising=False)
+    assert settings.config_path() == settings.PROJECT_ROOT / "config.yaml"
+    assert settings.seed_config_dir() == []
+    cfg = settings.load_config()
+    assert settings.load_playbooks(cfg)["roles"]

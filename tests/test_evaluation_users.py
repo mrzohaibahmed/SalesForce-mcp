@@ -105,3 +105,32 @@ def test_scope_query_with_group_members(fake_sf, cfg, playbooks):
     assert "IsActive = true" in user_q
     assert scope.reps[0].playbook == "sdr"
     assert any("Nested groups" in n for n in scope.notes)
+
+
+def test_shipped_playbooks_role_mapping_only():
+    import yaml
+    from conftest import ROOT
+
+    from sales_usage_coach.settings import load_playbooks
+
+    shipped = yaml.safe_load((ROOT / "playbooks.yaml").read_text(encoding="utf-8"))
+    assert all(r["metrics"] == {} for r in shipped["roles"].values())
+    load_playbooks({"playbooks_file": str(ROOT / "playbooks.yaml"), "_dir": str(ROOT)})  # still valid
+    assert map_playbook("Sales User", "EMEA SDR", "a@x.com", shipped) == "sdr"
+
+
+def test_form_role_fields_map_users_first(monkeypatch):
+    from conftest import ROOT
+
+    from sales_usage_coach.settings import load_playbooks
+
+    monkeypatch.setenv("SALES_COACH_SDR_ROLES", "Inside Sales, Lead Desk")
+    monkeypatch.setenv("SALES_COACH_AM_ROLES", "Key Account Manager")
+    monkeypatch.setenv("SALES_COACH_MANAGER_ROLES", "Manager")
+    monkeypatch.setenv("SALES_COACH_AE_ROLES", "${user_config.ae_roles}")    # left empty
+    pb = load_playbooks({"playbooks_file": str(ROOT / "playbooks.yaml"), "_dir": str(ROOT)})
+    assert map_playbook("Standard User", "EMEA Inside Sales", "a@x.com", pb) == "sdr"
+    assert map_playbook("Lead Desk", None, "a@x.com", pb) == "sdr"                 # profile name works too
+    assert map_playbook("Sales", "Key Account Manager", "a@x.com", pb) == "account_manager"  # longest first
+    assert map_playbook("Sales", "Regional Manager", "a@x.com", pb) == "sales_manager"
+    assert map_playbook("Sales", "Account Executive", "a@x.com", pb) == "account_executive"  # built-in rule

@@ -69,7 +69,7 @@ def cfg():
 
 @pytest.fixture
 def playbooks():
-    return yaml.safe_load((ROOT / "playbooks.yaml").read_text(encoding="utf-8"))
+    return yaml.safe_load((ROOT / "tests" / "fixtures" / "playbooks_with_targets.yaml").read_text(encoding="utf-8"))
 
 
 @pytest.fixture
@@ -77,7 +77,7 @@ def config_file(tmp_path, monkeypatch):
     """A temp config.yaml pointing at the repo playbooks, wired via SALES_COACH_CONFIG."""
     data = yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8"))
     data["scope"]["profiles"] = ["Sales User", "Sales Manager"]
-    data["playbooks_file"] = str(ROOT / "playbooks.yaml")
+    data["playbooks_file"] = str(ROOT / "tests" / "fixtures" / "playbooks_with_targets.yaml")
     data["opportunity"]["renewal_types"] = ["Renewal"]
     data["opportunity"]["upsell_types"] = ["Upsell"]
     data["reports"]["output_dir"] = str(tmp_path / "reports")

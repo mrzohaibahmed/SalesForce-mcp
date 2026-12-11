@@ -1,75 +1,35 @@
-# Role playbooks: what "using Salesforce as intended" means for each role.
-# Targets: {min: x} (at least), {max: x} (at most) or both. Remove a metric to stop checking it.
-# Available metrics are listed in README.md ("Metric reference").
+# Role mapping for sales-usage-coach.
+#
+# The standard every rep is checked against is the SALES PRACTICES DOCUMENT (PDF) chosen in the
+# extension settings. Claude reads it and compares each expectation to the rep's Salesforce numbers.
+# This file only decides which role each rep has, so Claude applies the right part of the document.
+#
+# Advanced (optional): you can still add fixed numeric targets per role under `metrics`, e.g.
+#   metrics:
+#     calls_per_week: {min: 50}
+# Leave `metrics: {}` to take every expectation from the document.
 
 roles:
   sdr:
     name: SDR
-    intended_use: >
-      Works every new lead quickly, logs each call and email against the Lead record,
-      and either converts or disqualifies leads instead of letting them sit untouched.
-    metrics:
-      login_days_per_week: {min: 4}
-      calls_per_week: {min: 50}
-      emails_per_week: {min: 75}
-      activity_linked_pct: {min: 90}
-      overdue_tasks: {max: 10}
-      speed_to_lead_median_hours: {max: 4}
-      leads_never_contacted_pct: {max: 10}
-      stale_open_leads: {max: 15}
-      lead_conversion_pct: {min: 10}
-
+    intended_use: "As defined for SDRs in the sales practices document."
+    metrics: {}
   account_executive:
     name: Account Executive
-    intended_use: >
-      Keeps the pipeline accurate: every open opportunity has an amount, next step,
-      realistic close date and contact roles, moves through each stage in order, gets
-      regular logged activity, and the forecast reflects what actually closes.
-    metrics:
-      login_days_per_week: {min: 4}
-      meetings_per_week: {min: 5}
-      activities_per_open_opp_per_week: {min: 1}
-      activity_linked_pct: {min: 80}
-      overdue_tasks: {max: 10}
-      opps_past_close_date: {max: 2}
-      stale_opps: {max: 3}
-      opps_missing_fields_pct: {max: 10}
-      opps_without_contact_roles_pct: {max: 20}
-      skipped_stages: {max: 2}
-      close_date_pushes_per_opp: {max: 0.5}
-      win_rate_pct: {min: 20}
-      forecast_accuracy_pct: {min: 70}
-
+    intended_use: "As defined for Account Executives in the sales practices document."
+    metrics: {}
   account_manager:
     name: Account Manager
-    intended_use: >
-      Covers the existing book of accounts with regular logged activity and creates
-      and progresses renewal and upsell opportunities in Salesforce, not outside it.
-    metrics:
-      login_days_per_week: {min: 4}
-      account_coverage_pct: {min: 60}
-      meetings_per_week: {min: 4}
-      activity_linked_pct: {min: 80}
-      overdue_tasks: {max: 10}
-      renewal_upsell_open: {min: 3}
-      opps_past_close_date: {max: 2}
-      stale_opps: {max: 3}
-      win_rate_pct: {min: 40}
-
+    intended_use: "As defined for Account Managers in the sales practices document."
+    metrics: {}
   sales_manager:
     name: Sales Manager
-    intended_use: >
-      Runs the team from Salesforce: logs in daily, uses dashboards and reports to
-      inspect pipeline, and makes sure the team's open opportunities are actively worked.
-    metrics:
-      login_days_per_week: {min: 4}
-      dashboard_views_per_week: {min: 3}
-      report_views_per_week: {min: 3}
-      team_coverage_pct: {min: 80}
+    intended_use: "As defined for Sales Managers in the sales practices document."
+    metrics: {}
 
-# Maps users to a playbook. Checked in this order; first match wins.
+# Maps users to a role. Checked in this order; first match wins.
 role_mapping:
-  # Explicit per-user overrides: username -> playbook key.
+  # Explicit per-user overrides: username -> role key.
   users: {}
   # Rules match Role or Profile name (case-insensitive "contains").
   # Put more specific rules first ("Account Manager" before "Manager").

@@ -9,8 +9,11 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from . import collectors as c
+from .activity_log import MAX_DAYS, MAX_LIMIT, build_activity_log
 from .evaluation import METRICS, scorecard, trend
+from .definitions import apply_definitions
 from .periods import Window
+from .practices import practices_path
 from .settings import ConfigError, load_config, load_playbooks
 from .sf import AuthError, ReadOnlySalesforce, SalesforceAccessError, build_client
 from .users import Rep, Scope, load_scope
@@ -26,6 +29,7 @@ class Ctx:
     cfg: dict
     playbooks: dict
     cache: dict = field(default_factory=dict)
+    definitions: dict = field(default_factory=dict)
     _scope: Scope | None = None
     _stages: c.StageInfo | None = None
 
@@ -50,6 +54,26 @@ class Ctx:
 
     def playbook(self, key: str) -> dict:
         return self.playbooks["roles"][key]
+
+    @property
+    def has_targets(self) -> bool:
+        return any((r.get("metrics") or {}) for r in self.playbooks["roles"].values())
+
+    def standard(self) -> dict:
+        """What reps are judged against: the practices document and/or numeric playbook targets."""
+        path = practices_path(self.cfg)
+        doc = path.name if path else None
+        if doc and self.has_targets:
+            how = "Judge against the sales practices document (read it with get_sales_practices); the scorecard adds fixed targets from playbooks.yaml."
+        elif doc:
+            how = ("Judge every expectation against the sales practices document: read it with get_sales_practices and "
+                   "compare each practice to these metrics. There are no fixed targets; do not invent thresholds.")
+        elif self.has_targets:
+            how = "No practices document configured; judge against the playbook targets in the scorecard."
+        else:
+            how = ("No practices document and no targets configured: report the numbers only, without verdicts, and ask "
+                   "the user to choose a 'Sales practices document' in the extension settings.")
+        return {"practices_document": doc, "numeric_targets": self.has_targets, "how_to_judge": how}
 
 
 def _unavailable(ids, exc: Exception) -> dict:
@@ -131,19 +155,20 @@ class Coach:
         self._client_factory = client_factory
         self._sf: ReadOnlySalesforce | None = None
 
-    def ctx(self) -> Ctx:
+    def ctx(self, defs: dict | None = None) -> Ctx:
         cfg = load_config()
+        used = apply_definitions(cfg, **(defs or {}))
         playbooks = load_playbooks(cfg)
         if self._sf is None:
             self._sf = self._client_factory(cfg)
-        return Ctx(self._sf, cfg, playbooks)
+        return Ctx(self._sf, cfg, playbooks, definitions=used)
 
     # ------------------------------------------------------------- helpers
     def _header(self, ctx: Ctx, rep: Rep, w: Window) -> dict:
-        return {"rep": rep.public(ctx.masked), "period": w.describe()}
+        return {"rep": rep.public(ctx.masked), "period": w.describe(), "definitions": ctx.definitions}
 
-    def _single(self, user: str, days: int | None, section: str, ctx: Ctx | None = None) -> dict:
-        ctx = ctx or self.ctx()
+    def _single(self, user: str, days: int | None, section: str, defs: dict | None = None) -> dict:
+        ctx = self.ctx(defs)
         rep = ctx.scope.resolve(user)
         w = ctx.window(days)
         snap = collect(ctx, [rep], w, (section,))[rep.id]
@@ -171,11 +196,11 @@ class Coach:
     def get_activity_summary(self, user: str, days: int | None = None) -> dict:
         return self._single(user, days, "activity")
 
-    def get_lead_handling(self, user: str, days: int | None = None) -> dict:
-        return self._single(user, days, "leads")
+    def get_lead_handling(self, user: str, days: int | None = None, defs: dict | None = None) -> dict:
+        return self._single(user, days, "leads", defs)
 
-    def get_pipeline_hygiene(self, user: str, days: int | None = None) -> dict:
-        out = self._single(user, days, "pipeline")
+    def get_pipeline_hygiene(self, user: str, days: int | None = None, defs: dict | None = None) -> dict:
+        out = self._single(user, days, "pipeline", defs)
         out["note"] = "Pipeline hygiene is a snapshot of open opportunities today; days does not change it."
         return out
 
@@ -207,8 +232,8 @@ class Coach:
             },
         }
 
-    def evaluate_rep(self, user: str, days: int | None = None) -> dict:
-        ctx = self.ctx()
+    def evaluate_rep(self, user: str, days: int | None = None, defs: dict | None = None) -> dict:
+        ctx = self.ctx(defs)
         rep = ctx.scope.resolve(user)
         w = ctx.window(days)
         snap = collect(ctx, [rep], w)[rep.id]
@@ -225,62 +250,66 @@ class Coach:
                 "name": pb.get("name", rep.playbook),
                 "intended_use": " ".join(str(pb.get("intended_use", "")).split()),
             },
-            "scorecard": card,
-            "gap_count": len(gaps),
-            "gaps": gaps,
+            "standard": ctx.standard(),
             "metrics": {k: v for k, v in snap.items() if not k.startswith("_")},
             "unavailable": unavailable,
         }
+        if card:
+            out["scorecard"], out["gap_count"], out["gaps"] = card, len(gaps), gaps
         if unknown:
             out["playbook_warnings"] = [f"Unknown metric in playbooks.yaml: {m}" for m in unknown]
         return _clean(out)
 
-    def team_summary(self, days: int | None = None) -> dict:
-        ctx = self.ctx()
+    def team_summary(self, days: int | None = None, defs: dict | None = None) -> dict:
+        ctx = self.ctx(defs)
         reps = ctx.scope.reps
         w = ctx.window(days)
         snaps = collect(ctx, reps, w)
         margin = ctx.cfg["evaluation"]["above_margin_pct"]
+        with_targets = ctx.has_targets
         rows, gap_counter = [], Counter()
         get = lambda s, m: METRICS[m].extract(s)  # noqa: E731
+        key_metrics = [
+            "login_days_per_week", "calls_per_week", "emails_per_week", "meetings_per_week", "overdue_tasks",
+            "stale_opps", "opps_past_close_date", "win_rate_pct", "speed_to_lead_median_hours",
+        ]
         for rep in reps:
             snap = snaps[rep.id]
-            _, gaps, _ = scorecard(snap, ctx.playbook(rep.playbook), margin)
-            gap_counter.update(gaps)
-            rows.append(
-                [
-                    rep.display(ctx.masked),
-                    rep.playbook,
-                    len(gaps),
-                    get(snap, "login_days_per_week"),
-                    get(snap, "calls_per_week"),
-                    get(snap, "emails_per_week"),
-                    get(snap, "meetings_per_week"),
-                    get(snap, "overdue_tasks"),
-                    get(snap, "stale_opps"),
-                    get(snap, "opps_past_close_date"),
-                    get(snap, "win_rate_pct"),
-                    get(snap, "speed_to_lead_median_hours"),
-                    ",".join(gaps),
-                ]
-            )
-        rows.sort(key=lambda r: (-r[2], r[0]))
-        return {
-            "period": w.describe(),
-            "names_masked": ctx.masked,
-            "columns": [
-                "rep", "role", "gaps", "login_days_wk", "calls_wk", "emails_wk", "meetings_wk",
-                "overdue_tasks", "stale_opps", "past_close", "win_pct", "speed_to_lead_h", "gap_metrics",
-            ],
+            row = [rep.display(ctx.masked), rep.playbook] + [get(snap, m) for m in key_metrics]
+            if with_targets:
+                _, gaps, _ = scorecard(snap, ctx.playbook(rep.playbook), margin)
+                gap_counter.update(gaps)
+                row += [len(gaps), ",".join(gaps)]
+            rows.append(row)
+        columns = ["rep", "role", "login_days_wk", "calls_wk", "emails_wk", "meetings_wk",
+                   "overdue_tasks", "stale_opps", "past_close", "win_pct", "speed_to_lead_h"]
+        out = {"period": w.describe(), "names_masked": ctx.masked, "standard": ctx.standard(), "definitions": ctx.definitions}
+        if with_targets:
+            rows.sort(key=lambda r: (-r[-2], r[0]))
+            columns += ["target_gaps", "gap_metrics"]
+            out["reps_with_target_gaps"] = sum(1 for r in rows if r[-2])
+            out["most_common_target_gaps"] = dict(gap_counter.most_common(5))
+        else:
+            rows.sort(key=lambda r: (r[1], r[0]))
+        out |= {
+            "columns": columns,
             "rows": rows,
             "reps": len(reps),
-            "reps_with_gaps": sum(1 for r in rows if r[2]),
-            "most_common_gaps": dict(gap_counter.most_common(5)),
             "notes": ctx.scope.notes + ["Use evaluate_rep for the full numbers behind any row."],
         }
+        return out
 
-    def compare_periods(self, user: str, days: int | None = None) -> dict:
+    def get_user_activity_log(self, user: str, days: int = 7, limit: int = 200) -> dict:
         ctx = self.ctx()
+        rep = ctx.scope.resolve(user)
+        days = min(max(int(days), 1), MAX_DAYS)
+        limit = min(max(int(limit), 1), MAX_LIMIT)
+        w = Window.last_days(days)
+        log = build_activity_log(ctx.sf, rep.id, rep.time_zone, w, limit)
+        return _clean({"rep": rep.public(ctx.masked), "period": w.describe()} | log)
+
+    def compare_periods(self, user: str, days: int | None = None, defs: dict | None = None) -> dict:
+        ctx = self.ctx(defs)
         rep = ctx.scope.resolve(user)
         cur_w = ctx.window(days)
         prev_w = cur_w.previous()

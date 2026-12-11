@@ -26,4 +26,4 @@ def test_manifest_secret_is_sensitive_and_env_wired():
     assert manifest["manifest_version"] == "0.4" and server["type"] == "uv"
     assert server["mcp_config"]["args"] == ["run", "--frozen", "--no-dev", "--directory", "${__dirname}", server["entry_point"]]
     assert (ROOT / server["entry_point"]).exists()
-    assert env["SALES_COACH_DEFAULTS_DIR"] == "${__dirname}"
+    assert "config_dir" not in uc and "SALES_COACH_CONFIG_DIR" not in env   # form-only setup

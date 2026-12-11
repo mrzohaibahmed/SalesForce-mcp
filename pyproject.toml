@@ -1,6 +1,6 @@
 [project]
 name = "sales-usage-coach"
-version = "0.1.0"
+version = "0.5.0"
 description = "Read-only MCP server that reviews how a sales team uses Salesforce against role playbooks."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -10,6 +10,8 @@ dependencies = [
     "python-dotenv>=1.0",
     "pyyaml>=6.0",
     "requests>=2.31",
+    "pypdf>=5",
+    "tzdata>=2024.1",
 ]
 
 [project.optional-dependencies]

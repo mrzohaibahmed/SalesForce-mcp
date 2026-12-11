@@ -116,7 +116,7 @@ should **not** grant, so such tasks may be slightly undercounted.
 | Event | Type, StartDateTime, WhatId, WhoId, AccountId |
 | User | Profile, Role, Manager, LastLoginDate |
 
-Optional: turn on **Field History Tracking** for Opportunity `CloseDate` and `Amount`. Close-date
+Optional: turn on **Field History Tracking** for Opportunity `StageName`, `CloseDate` and `Amount`, and Lead `Status`. The activity log then shows each change the user made, with old and new values. Close-date
 pushes then come from `OpportunityFieldHistory`. Without it they are derived from
 `OpportunityHistory`, which gives the same counts.
 
@@ -169,14 +169,30 @@ pushes then come from `OpportunityFieldHistory`. Without it they are derived fro
 | `masking.mask_names` | Mask rep names (`MASK_NAMES` in `.env` overrides it) |
 | `reports.output_dir` | Folder for `save_report`. Empty means saving is disabled. |
 
-### playbooks.yaml
-Each role has a plain-English `intended_use` and `metrics` targets (`{min: x}`, `{max: x}`,
-or both). `role_mapping` assigns users to a role. Per-user overrides come first, then ordered
-rules that match a Role or Profile name (case-insensitive "contains"), then `default`. Use
-`list_sales_users` to check the mapping.
+### The standard: your sales practices document
+Reps are judged against the **sales practices document** (PDF) chosen in the extension settings.
+Claude reads it with `get_sales_practices` and builds a checklist of expectations per role,
+citing pages. It then compares each expectation to the rep's Salesforce numbers and marks it
+Met, Not met or "Not verifiable from Salesforce data". Claude never invents a threshold the
+document doesn't state. With no document configured, Claude reports the numbers without verdicts.
 
-Scorecard statuses: **below** (under a minimum: gap), **above** (over a maximum: gap; or ≥20%
-over a minimum: not a gap), **meets**, **n/a** (no data or feature unavailable: never a gap).
+**Definitions come from the document too.** If the document defines "stale opportunity"
+(no activity for N days), "stale lead", the lead contact time, or the mandatory opportunity
+fields, Claude passes those values to the tools (`stale_opp_days`, `stale_lead_days`,
+`lead_sla_hours`, `required_fields`), so the numbers are counted its way. Each result's
+`definitions` shows which values came from the document and which are `config.yaml` defaults.
+
+### playbooks.yaml
+By default it only maps users to a role (SDR, Account Executive, Account Manager, Sales
+Manager), so Claude applies the right part of the document. Per-user overrides come first,
+then ordered rules that match a Role or Profile name (case-insensitive "contains"), then
+`default`. Use `list_sales_users` to check the mapping.
+
+*Optional, advanced:* add fixed numeric targets under a role's `metrics`
+(`{min: x}`, `{max: x}`). `evaluate_rep` then adds a scorecard: **below** (under a minimum),
+**above** (over a maximum, or 20% or more over a minimum, which is not a gap), **meets**, or **n/a**.
+`team_summary` adds gap columns. Where targets and the document disagree, Claude follows the
+document. `tests/fixtures/playbooks_with_targets.yaml` shows an example.
 
 ### Metric reference
 
@@ -215,9 +231,11 @@ over a minimum: not a gap), **meets**, **n/a** (no data or feature unavailable: 
 | `get_stage_discipline(user, days)` | Days in stage, skipped or backward stages, close-date pushes, amount changes |
 | `get_outcomes(user, days)` | Win rate, won/lost, deal size, cycle, new/renewal/upsell, forecast accuracy |
 | `get_role_playbook(role)` | A playbook's intended use and targets |
+| `get_sales_practices(offset, max_chars)` | Text of the sales practices document (PDF/TXT) chosen in settings; paged |
 | `evaluate_rep(user, days)` | Everything above plus the scorecard (meets/below/above per target) |
 | `team_summary(days)` | One compact row per rep, sorted by gaps, plus the most common gaps |
 | `compare_periods(user, days)` | This period vs the previous one (improved/worsened/flat) |
+| `get_user_activity_log(user, days=7, limit=200)` | What a user did and how: timeline (user's time zone) of logins and channel, calls/emails/meetings, records created or edited, field changes (stage, amount, close date, lead status), plus work patterns. No record names or content. |
 | `save_report(filename, content)` | Writes markdown to `reports.output_dir`. Only when you ask. |
 
 `user` accepts a user id, a username, or a masked label like `Rep 03`. Only users in the
@@ -244,28 +262,32 @@ start needs internet access to download them.
    ```powershell
    uv run python scripts/build_mcpb.py      # -> dist\sales-usage-coach.mcpb
    ```
-2. In Claude Desktop: **Settings → Extensions → Advanced settings → Install Extension...** and
-   pick `dist\sales-usage-coach.mcpb`. Double-clicking the file or dragging it onto the
-   window also works.
-3. Fill in the settings form:
+2. Drag `dist\sales-usage-coach.mcpb` onto **Claude Desktop → Settings → Extensions**
+   (or use Advanced settings → Install Extension...).
+3. Fill in the settings form. Everything is configured here; there are no files to edit.
    - Salesforce My Domain (e.g. `yourcompany--uat.sandbox.my`, sandbox first)
    - Consumer key
    - Consumer secret (stored by Claude Desktop in Windows Credential Manager, not in a file)
    - Integration username
-   - Config folder (default `Documents\Sales Usage Coach`)
+   - **Sales team Profiles** and/or **Sales team Roles** (comma-separated, exactly as in Salesforce)
+   - Optional: SDR, Account Executive, Account Manager and Sales Manager Role names, if your
+     Role names don't contain SDR/BDR, Account Executive, Account Manager or Manager/Director/VP
+   - Optional: renewal/upsell Opportunity Types and closed Lead statuses
+   - **Sales practices document** (required): a text-based PDF (or .txt/.md) describing
+     how sales users are expected to use Salesforce. Every rep is reviewed against it.
    - Optional reports folder
    - Mask names
-4. Enable the extension. On first start the server copies the default `config.yaml` and
-   `playbooks.yaml` into the config folder. Edit them there: they are re-read on every tool
-   call, so changes to scope and targets apply immediately with no rebuild or reinstall. The
-   server never overwrites them.
+4. Enable the extension. To change anything later, open the extension's settings in Claude
+   Desktop and edit the form.
 
 **Update**
-1. Bump `version` in `pyproject.toml` (e.g. 0.1.0 → 0.1.1) and rebuild with
+1. Bump `version` in `pyproject.toml` (e.g. 0.5.0 → 0.5.1) and rebuild with
    `uv run python scripts/build_mcpb.py`.
-2. Install the new `.mcpb` the same way. It replaces the installed extension of the same name.
-   Your config folder is outside the bundle and is untouched. Claude Desktop normally keeps
-   the extension settings; if it asks again, re-enter them.
+2. Drag the new `.mcpb` onto Extensions. It replaces the installed extension of the same name.
+   Claude Desktop normally keeps the extension settings; if it asks again, re-enter them.
+
+> Developers can still use `config.yaml`/`playbooks.yaml` (in the project, or via
+> `SALES_COACH_CONFIG`/`SALES_COACH_CONFIG_DIR`); values from the form always take priority.
 
 The bundle contains only `manifest.json`, `main.py`, `pyproject.toml`, `uv.lock`, `README.md`,
 the default `config.yaml`/`playbooks.yaml` and `src/`. `.mcpbignore` excludes everything
@@ -318,6 +340,9 @@ In Claude Code, the prompt is available as `/mcp__sales-usage-coach__sales_usage
 - "How has alice@company.com's speed to lead changed compared to last month?"
 - "Which AEs have more than 3 stale opportunities or keep pushing close dates?"
 - "Do our managers actually use dashboards?"
+- "What did Rep 03 do in Salesforce yesterday?"
+- "How does alice@company.com use Salesforce: when does she work, mobile or web, and which objects?"
+- "Does Bob update stages after each meeting or in bulk?"
 - "Save the team review as 'December team review'."
 
 ## 8. Tests

@@ -101,10 +101,12 @@ def test_team_summary_sorted_and_masked(coach, monkeypatch):
     assert out["names_masked"] is True
     names = [r[0] for r in out["rows"]]
     assert all(n.startswith("Rep ") for n in names)
-    gaps = [r[2] for r in out["rows"]]
+    assert out["columns"][-2:] == ["target_gaps", "gap_metrics"]
+    gaps = [r[-2] for r in out["rows"]]
     assert gaps == sorted(gaps, reverse=True)
     assert "Alice" not in str(out) and "Bob" not in str(out) and "alice@x.com" not in str(out)
-    assert out["most_common_gaps"]
+    assert out["most_common_target_gaps"]
+    assert out["standard"]["numeric_targets"] is True
 
 
 def test_masked_identity_and_manager_team_coverage(coach, monkeypatch):
@@ -145,3 +147,30 @@ def test_unexpected_section_error_degrades(coach):
     assert out["metrics"]["stages"]["available"] is False
     assert "RuntimeError" in out["metrics"]["stages"]["reason"]
     assert out["metrics"]["pipeline"]["open_opps"] == 6
+
+
+def _use_repo_playbooks(config_file):
+    """Switch the temp config to the shipped playbooks.yaml (role mapping only, no targets)."""
+    import yaml
+    from conftest import ROOT
+
+    data = yaml.safe_load(config_file.read_text(encoding="utf-8"))
+    data["playbooks_file"] = str(ROOT / "playbooks.yaml")
+    config_file.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+
+def test_shipped_playbooks_have_no_targets_and_point_to_document(coach, config_file, monkeypatch, tmp_path):
+    _use_repo_playbooks(config_file)
+    monkeypatch.delenv("SALES_COACH_PRACTICES_FILE", raising=False)
+    out = coach.team_summary(28)
+    assert "target_gaps" not in out["columns"] and "most_common_target_gaps" not in out
+    assert out["standard"]["practices_document"] is None and "report the numbers only" in out["standard"]["how_to_judge"]
+
+    doc = tmp_path / "Sales Practices.pdf"
+    doc.write_bytes(b"%PDF-1.4")
+    monkeypatch.setenv("SALES_COACH_PRACTICES_FILE", str(doc))
+    ev = coach.evaluate_rep("bob@x.com", 28)
+    assert "scorecard" not in ev and "gaps" not in ev
+    assert ev["standard"]["practices_document"] == "Sales Practices.pdf"
+    assert "do not invent thresholds" in ev["standard"]["how_to_judge"]
+    assert ev["metrics"]["pipeline"]["open_opps"] == 6

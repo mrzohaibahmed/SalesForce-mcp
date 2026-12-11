@@ -23,6 +23,7 @@ class Rep:
     manager_name: str | None
     last_login: str | None
     playbook: str
+    time_zone: str | None = None
     label: str = ""          # "Rep 01" etc.
     manager_label: str | None = None
 
@@ -94,8 +95,9 @@ def load_scope(sf: ReadOnlySalesforce, cfg: dict, playbooks: dict) -> Scope:
     groups = [g for g in scope_cfg.get("public_groups") or [] if g]
     if not (profiles or roles or groups):
         raise ConfigError(
-            "No sales scope configured. Set scope.profiles, scope.roles or scope.public_groups "
-            "in config.yaml so the server only looks at the sales team."
+            "No sales scope configured. In Claude Desktop open Settings > Extensions > Sales Usage "
+            "Coach and fill in 'Sales team Profiles' and/or 'Sales team Roles', so the server only "
+            "looks at the sales team."
         )
     notes: list[str] = []
     conditions = []
@@ -117,7 +119,7 @@ def load_scope(sf: ReadOnlySalesforce, cfg: dict, playbooks: dict) -> Scope:
     if not conditions:
         return Scope([], bool(cfg["masking"]["mask_names"]), notes)
     rows = sf.query(
-        "SELECT Id, Name, Username, Profile.Name, UserRole.Name, ManagerId, Manager.Name, LastLoginDate "
+        "SELECT Id, Name, Username, Profile.Name, UserRole.Name, ManagerId, Manager.Name, LastLoginDate, TimeZoneSidKey "
         "FROM User WHERE IsActive = true AND UserType = 'Standard' AND (" + " OR ".join(conditions) + ") "
         "ORDER BY Id"
     )
@@ -136,6 +138,7 @@ def load_scope(sf: ReadOnlySalesforce, cfg: dict, playbooks: dict) -> Scope:
                 manager_name=(r.get("Manager") or {}).get("Name"),
                 last_login=r.get("LastLoginDate"),
                 playbook=map_playbook(profile, role, r.get("Username") or "", playbooks),
+                time_zone=r.get("TimeZoneSidKey"),
             )
         )
     apply_labels(reps)
