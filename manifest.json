@@ -2,9 +2,9 @@
   "manifest_version": "0.4",
   "name": "sales-usage-coach",
   "display_name": "Sales Usage Coach",
-  "version": "0.7.0",
-  "description": "Read-only review of how each Salesforce user works against your sales practices document.",
-  "long_description": "Connects to Salesforce as a dedicated, read-only integration user (OAuth client credentials) and returns aggregated usage metrics per rep: adoption, activity, lead handling, pipeline hygiene, stage discipline and outcomes, scored against editable role playbooks (SDR, Account Executive, Account Manager, Sales Manager). Only SOQL SELECT queries are made. No email bodies, notes or customer contact details are returned, and rep names can be masked. Everything is configured in this settings form; reps are judged against the sales practices document you choose here.",
+  "version": "0.8.0",
+  "description": "Read-only review of how each Salesforce user works against your sales practices document and custom rules.",
+  "long_description": "Connects to Salesforce as a dedicated, read-only integration user (OAuth client credentials) and returns aggregated usage metrics per rep: adoption, activity, lead handling, pipeline hygiene, stage discipline and outcomes, scored against editable role playbooks (SDR, Account Executive, Account Manager, Sales Manager). Only SOQL SELECT queries are made. No email bodies, notes or customer contact details are returned, and rep names can be masked. Everything is configured in this settings form. Reps are judged against your sales practices document if you add one (PDF, Word, text), otherwise against default role targets; every verdict says which source it is based on. Custom rules (rules.yaml in a folder you choose) check record-level practices on any object, such as 'every Order has a dispatch plan within 1 day'. A read-only scan of Flows, validation rules and relationships proposes rules; nothing is enabled until you approve it, and approvals are written only to your local rules.yaml, never to Salesforce.",
   "author": {
     "name": "Sales Usage Coach maintainers"
   },
@@ -36,7 +36,8 @@
         "SF_USERNAME": "${user_config.sf_username}",
         "SF_DOMAIN": "${user_config.sf_domain}",
         "SALES_COACH_PRACTICES_FILE": "${user_config.practices_file}",
-        "SALES_COACH_REPORTS_DIR": "${HOME}/Documents/Sales Usage Coach Reports"
+        "SALES_COACH_REPORTS_DIR": "${HOME}/Documents/Sales Usage Coach Reports",
+        "SALES_COACH_RULES_DIR": "${user_config.rules_dir}"
       }
     }
   },
@@ -75,15 +76,15 @@
     },
     {
       "name": "get_sales_practices",
-      "description": "Text of the team's sales practices document (PDF/TXT): how sales users are expected to use Salesforce."
+      "description": "Text of the optional sales practices document (PDF, Word, TXT, MD): how sales users are expected to use Salesforce."
     },
     {
       "name": "evaluate_rep",
-      "description": "Full metric snapshot for one rep, their role, and how to judge it against the sales practices document."
+      "description": "Full metric snapshot for one rep with custom-rule results, and the sources its verdicts are based on (document, playbook defaults, custom rules)."
     },
     {
       "name": "team_summary",
-      "description": "One compact row per rep with key metrics, plus what the team is judged against."
+      "description": "One compact row per rep with key metrics and custom-rule compliance, plus what the team is judged against."
     },
     {
       "name": "compare_periods",
@@ -94,6 +95,30 @@
       "description": "What a user did in Salesforce and how: timeline of logins, activities, record creates/edits and field changes, plus work patterns."
     },
     {
+      "name": "check_custom_rules",
+      "description": "Run custom rules for a rep or the team: records, passed, failed, % compliance, target, verdict and up to 20 failed record IDs."
+    },
+    {
+      "name": "list_rules",
+      "description": "All custom rules in rules.yaml with enabled state, source (manual/discovered/pdf) and validity."
+    },
+    {
+      "name": "discover_business_process",
+      "description": "Read-only scan of sales objects, custom child objects, relationships, required fields, Status/Stage values, active Flows and validation rules."
+    },
+    {
+      "name": "suggest_rules",
+      "description": "Proposed custom rules from the discovered Flows and validation rules, with explanation and evidence. Nothing is enabled."
+    },
+    {
+      "name": "approve_rules",
+      "description": "Write rules the user explicitly approved to the local rules.yaml (never to Salesforce)."
+    },
+    {
+      "name": "daily_digest",
+      "description": "One day per rep: logins, calls/emails/meetings, leads, overdue tasks, pipeline flags and custom-rule failures."
+    },
+    {
       "name": "save_report",
       "description": "Save a markdown report to Documents\\Sales Usage Coach Reports (only when explicitly asked)."
     }
@@ -101,7 +126,7 @@
   "prompts": [
     {
       "name": "sales_usage_review",
-      "description": "Per-rep verdict against your sales practices document (Using as intended / Partially / Not as intended), gaps with numbers and document page, coaching actions, team table and top 3 team-wide issues.",
+      "description": "Per-rep verdict (Using as intended / Partially / Not as intended) with the basis of each check (practices document, playbook defaults or custom rules), coaching actions, team table and top 3 team-wide issues.",
       "arguments": [
         "days",
         "rep",
@@ -138,8 +163,14 @@
     },
     "practices_file": {
       "type": "file",
-      "title": "Sales practices document (PDF)",
-      "description": "The PDF (or .txt/.md) that defines how sales users are expected to use Salesforce. Every rep is reviewed against it. Must be a text-based PDF (not a scanned image). Read-only; the file is never changed.",
+      "title": "Sales practices document (optional)",
+      "description": "Optional. A PDF, Word (.docx), .txt or .md file that defines how sales users are expected to use Salesforce. If set, every rep is reviewed against it; if empty, reps are scored against the default targets in playbooks.yaml. Enabled custom rules apply either way. You can add or change it later in these settings without reinstalling. Read-only; the file is never changed.",
+      "required": false
+    },
+    "rules_dir": {
+      "type": "directory",
+      "title": "Custom rules folder",
+      "description": "Folder for rules.yaml, the custom rules file. You can edit it by hand, and approve_rules adds rules there only after you approve them. Pick a folder of your own (e.g. Documents\\Sales Usage Coach). Nothing is written to Salesforce.",
       "required": true
     }
   },

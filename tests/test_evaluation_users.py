@@ -117,14 +117,16 @@ def test_scope_query_with_group_members(fake_sf, cfg, playbooks, monkeypatch):
     assert "Username !=" not in user_q  # no integration user configured in this test
 
 
-def test_shipped_playbooks_role_mapping_only():
+def test_shipped_playbooks_have_default_targets_and_role_mapping():
     import yaml
     from conftest import ROOT
 
     from sales_usage_coach.settings import load_playbooks
 
     shipped = yaml.safe_load((ROOT / "playbooks.yaml").read_text(encoding="utf-8"))
-    assert all(r["metrics"] == {} for r in shipped["roles"].values())
+    roles = shipped["roles"]
+    assert all(roles[k]["metrics"] for k in ("sdr", "account_executive", "account_manager", "sales_manager"))
+    assert roles["other_user"]["metrics"] == {}
     assert shipped["role_mapping"]["default"] == "other_user"
     assert map_playbook("Standard User", "Accountant", "f@x.com", shipped) == "other_user"
     load_playbooks({"playbooks_file": str(ROOT / "playbooks.yaml"), "_dir": str(ROOT)})  # still valid

@@ -29,8 +29,10 @@ def test_manifest_secret_is_sensitive_and_env_wired():
     assert "config_dir" not in uc and "SALES_COACH_CONFIG_DIR" not in env   # form-only setup
 
 
-def test_form_has_only_required_fields():
+def test_form_fields_only_document_is_optional():
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
     uc = manifest["user_config"]
-    assert list(uc) == ["sf_domain", "sf_client_id", "sf_client_secret", "sf_username", "practices_file"]
-    assert all(f["required"] is True for f in uc.values())
+    assert list(uc) == ["sf_domain", "sf_client_id", "sf_client_secret", "sf_username", "practices_file", "rules_dir"]
+    assert [k for k, f in uc.items() if f["required"] is not True] == ["practices_file"]
+    assert uc["rules_dir"]["type"] == "directory"
+    assert manifest["server"]["mcp_config"]["env"]["SALES_COACH_RULES_DIR"] == "${user_config.rules_dir}"

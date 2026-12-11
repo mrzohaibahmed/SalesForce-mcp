@@ -47,12 +47,59 @@ def test_source_has_no_write_calls():
     assert "sf.session.get(" in sf_text and len(re.findall(r"requests\.post\(", sf_text)) == 1  # OAuth token only
 
 
+def test_only_two_modules_write_files():
+    """reports.py (on request) and rules_store.py (rules.yaml) are the only file writers, plus
+    settings.seed_config_dir, which only runs when SALES_COACH_CONFIG_DIR is set (never by the bundle)."""
+    writer = re.compile(r"write_text|write_bytes|os\.replace|mkstemp|open\([^)]*['\"][wa]b?['\"]|\.unlink\(|shutil\.")
+    for path in SRC.glob("*.py"):
+        if path.name in ("reports.py", "rules_store.py", "settings.py"):
+            continue
+        text = path.read_text(encoding="utf-8")
+        assert not writer.search(text), path.name
+
+
+def test_tooling_query_is_select_only_and_http_get_only():
+    mock = MagicMock()
+    mock.base_url = "https://acme.my.salesforce.com/services/data/v62.0/"
+    page1 = MagicMock(status_code=200)
+    page1.json.return_value = {"done": False, "nextRecordsUrl": "/services/data/v62.0/tooling/query/01gX-2000",
+                               "records": [{"attributes": {}, "Id": "301A00000000001AAA"}]}
+    page2 = MagicMock(status_code=200)
+    page2.json.return_value = {"done": True, "records": [{"Id": "301A00000000002AAA"}]}
+    mock.session.get.side_effect = [page1, page2]
+    ro = _client(mock)
+    with pytest.raises(ValueError):
+        ro.tooling_query("DELETE FROM Flow")
+    rows = ro.tooling_query("SELECT Id FROM Flow")
+    assert [r["Id"] for r in rows] == ["301A00000000001AAA", "301A00000000002AAA"]
+    first = mock.session.get.call_args_list[0]
+    assert first.args[0].endswith("/tooling/query/") and first.kwargs["params"] == {"q": "SELECT Id FROM Flow"}
+    assert not mock.session.post.called and not mock.session.patch.called and not mock.session.delete.called
+    bad = MagicMock(status_code=200)
+    bad.json.return_value = {"done": False, "nextRecordsUrl": "https://evil.example/x", "records": []}
+    mock.session.get.side_effect = [bad]
+    with pytest.raises(SalesforceAccessError, match="Unexpected paging URL"):
+        ro.tooling_query("SELECT Id FROM Flow")
+
+
+def test_tooling_permission_error_names_view_setup():
+    mock = MagicMock()
+    mock.base_url = "https://acme.my.salesforce.com/services/data/v62.0/"
+    resp = MagicMock(status_code=403)
+    resp.json.return_value = [{"errorCode": "INSUFFICIENT_ACCESS", "message": "no"}]
+    mock.session.get.return_value = resp
+    with pytest.raises(SalesforceAccessError, match="View Setup and Configuration"):
+        _client(mock).tooling_query("SELECT Id FROM ValidationRule")
+
+
 def test_no_sensitive_fields_queried():
     """Aggregates only: never select bodies, notes, subjects or contact details."""
     banned = re.compile(r"\b(Description|Subject|Body|TextBody|HtmlBody|Email|Phone|MobilePhone|Comments|Title)\b")
     text = "\n".join(p.read_text(encoding="utf-8") for p in SRC.glob("*.py"))
-    for soql in re.findall(r'"SELECT[^"]*"', text):
+    # every SOQL literal, including f-strings and Tooling API queries split over lines
+    for soql in re.findall(r'f?"(?:SELECT|\s*FROM|\s*WHERE)[^"]*"', text):
         assert not banned.search(soql), soql
+    assert re.search(r'"SELECT Id, ValidationName', text) and "tooling_query(" in text  # tooling queries are scanned
 
 
 def test_soql_injection_quoting():
@@ -238,3 +285,10 @@ def test_single_team_field_sets_profiles_and_roles(config_file, monkeypatch):
     assert "EMEA SDR" in cfg["scope"]["roles"] and "EMEA SDR" in cfg["scope"]["profiles"]
     assert "Sales User" in cfg["scope"]["profiles"]
     assert cfg["reports"]["output_dir"] == str(P.home()) + "/Documents/Sales Usage Coach Reports"
+
+
+def test_bundle_never_enables_config_seeding():
+    import json
+
+    env = json.loads((SRC.parents[1] / "manifest.json").read_text(encoding="utf-8"))["server"]["mcp_config"]["env"]
+    assert "SALES_COACH_CONFIG_DIR" not in env

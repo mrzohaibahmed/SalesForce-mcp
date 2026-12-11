@@ -1,36 +1,84 @@
-# Role mapping for sales-usage-coach.
+# Role playbooks for sales-usage-coach.
 #
-# The standard every rep is checked against is the SALES PRACTICES DOCUMENT (PDF) chosen in the
-# extension settings. Claude reads it and compares each expectation to the rep's Salesforce numbers.
-# This file only decides which role each rep has, so Claude applies the right part of the document.
+# Which standard is used:
+#   - A sales practices document is set in the extension settings -> the DOCUMENT is the standard;
+#     the targets below are ignored (only the role names and role_mapping are used).
+#   - No document -> the default targets below are the standard (scorecard: meets / below / above).
+#   - Either way, enabled custom rules in rules.yaml are checked as well.
 #
-# Advanced (optional): you can still add fixed numeric targets per role under `metrics`, e.g.
-#   metrics:
-#     calls_per_week: {min: 50}
-# Leave `metrics: {}` to take every expectation from the document.
+# Targets: {min: x} (at least), {max: x} (at most) or both. Remove a metric to stop checking it.
+# Available metrics are listed in README.md ("Metric reference").
 
 roles:
   sdr:
     name: SDR
-    intended_use: "As defined for SDRs in the sales practices document."
-    metrics: {}
+    intended_use: >
+      Works every new lead quickly, logs each call and email against the Lead record,
+      and either converts or disqualifies leads instead of letting them sit untouched.
+    metrics:
+      login_days_per_week: {min: 4}
+      calls_per_week: {min: 50}
+      emails_per_week: {min: 75}
+      activity_linked_pct: {min: 90}
+      overdue_tasks: {max: 10}
+      speed_to_lead_median_hours: {max: 4}
+      leads_never_contacted_pct: {max: 10}
+      stale_open_leads: {max: 15}
+      lead_conversion_pct: {min: 10}
+
   account_executive:
     name: Account Executive
-    intended_use: "As defined for Account Executives in the sales practices document."
-    metrics: {}
+    intended_use: >
+      Keeps the pipeline accurate: every open opportunity has an amount, next step,
+      realistic close date and contact roles, moves through each stage in order, gets
+      regular logged activity, and the forecast reflects what actually closes.
+    metrics:
+      login_days_per_week: {min: 4}
+      meetings_per_week: {min: 5}
+      activities_per_open_opp_per_week: {min: 1}
+      activity_linked_pct: {min: 80}
+      overdue_tasks: {max: 10}
+      opps_past_close_date: {max: 2}
+      stale_opps: {max: 3}
+      opps_missing_fields_pct: {max: 10}
+      opps_without_contact_roles_pct: {max: 20}
+      skipped_stages: {max: 2}
+      close_date_pushes_per_opp: {max: 0.5}
+      win_rate_pct: {min: 20}
+      forecast_accuracy_pct: {min: 70}
+
   account_manager:
     name: Account Manager
-    intended_use: "As defined for Account Managers in the sales practices document."
-    metrics: {}
+    intended_use: >
+      Covers the existing book of accounts with regular logged activity and creates
+      and progresses renewal and upsell opportunities in Salesforce, not outside it.
+    metrics:
+      login_days_per_week: {min: 4}
+      account_coverage_pct: {min: 60}
+      meetings_per_week: {min: 4}
+      activity_linked_pct: {min: 80}
+      overdue_tasks: {max: 10}
+      renewal_upsell_open: {min: 3}
+      opps_past_close_date: {max: 2}
+      stale_opps: {max: 3}
+      win_rate_pct: {min: 40}
+
   sales_manager:
     name: Sales Manager
-    intended_use: "As defined for Sales Managers in the sales practices document."
-    metrics: {}
+    intended_use: >
+      Runs the team from Salesforce: logs in daily, uses dashboards and reports to
+      inspect pipeline, and makes sure the team's open opportunities are actively worked.
+    metrics:
+      login_days_per_week: {min: 4}
+      dashboard_views_per_week: {min: 3}
+      report_views_per_week: {min: 3}
+      team_coverage_pct: {min: 80}
+
   other_user:
     name: Other user
     intended_use: >
-      Not a sales role. Check only the practices the document sets for all users; otherwise
-      describe how the user works in Salesforce without a verdict.
+      Not a sales role. Checked only against practices that apply to all users (from the practices
+      document) and enabled custom rules; otherwise described without a verdict.
     metrics: {}
 
 # Maps users to a role. Checked in this order; first match wins.

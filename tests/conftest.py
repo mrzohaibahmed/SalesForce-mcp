@@ -25,6 +25,9 @@ class FakeSF:
         }
         self.picklists: dict[tuple, list] = {("Opportunity", "Type"): ["New Customer", "Renewal", "Upsell"]}
         self.logs: dict[str, str] = {}
+        self.describes: dict[str, dict] = {}
+        self.tooling_routes: list[tuple[str, object]] = []
+        self.tooling_calls: list[str] = []
 
     def route(self, pattern: str, result):
         self.routes.append((pattern, result))
@@ -39,6 +42,31 @@ class FakeSF:
                     raise result
                 return copy.deepcopy(result(soql) if callable(result) else result)
         return []
+
+    # describe(): objects in self.describes; anything else is "not readable"
+    def describe(self, sobject):
+        from sales_usage_coach.sf import SalesforceAccessError
+
+        if sobject not in self.describes:
+            raise SalesforceAccessError(f"Salesforce refused describe of {sobject}: NOT_FOUND", "NOT_FOUND")
+        return self.describes[sobject]
+
+    def describe_global(self):
+        return [{"name": n, "queryable": True, "custom": n.endswith("__c")} for n in self.describes]
+
+    def tooling_query(self, soql: str):
+        assert re.match(r"^\s*SELECT\s", soql, re.I), soql
+        self.tooling_calls.append(soql)
+        for pattern, result in self.tooling_routes:
+            if re.search(pattern, soql, re.I | re.S):
+                if isinstance(result, Exception):
+                    raise result
+                return copy.deepcopy(result(soql) if callable(result) else result)
+        return []
+
+    def tooling(self, pattern: str, result):
+        self.tooling_routes.append((pattern, result))
+        return self
 
     def field_names(self, sobject):
         return self.fields.get(sobject, set())

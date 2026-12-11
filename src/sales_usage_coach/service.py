@@ -8,19 +8,25 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Callable
 
+from datetime import date, datetime, time, timedelta, timezone
+
 from . import collectors as c
+from . import custom_rules as cr
+from . import discovery as disc
+from . import rules_store
 from .activity_log import MAX_DAYS, MAX_LIMIT, build_activity_log
 from .evaluation import METRICS, scorecard, trend
 from .definitions import apply_definitions
 from .periods import Window
-from .practices import practices_path
+from .practices import document_status
 from .settings import ConfigError, load_config, load_playbooks
 from .sf import AuthError, ReadOnlySalesforce, SalesforceAccessError, build_client
 from .users import Rep, Scope, load_scope
 
 log = logging.getLogger(__name__)
 
-ALL_SECTIONS = ("logins", "event_monitoring", "activity", "leads", "pipeline", "stages", "outcomes", "team")
+ALL_SECTIONS = ("logins", "event_monitoring", "activity", "leads", "pipeline", "stages", "outcomes", "team",
+                "custom_rules")
 
 
 @dataclass
@@ -32,6 +38,14 @@ class Ctx:
     definitions: dict = field(default_factory=dict)
     _scope: Scope | None = None
     _stages: c.StageInfo | None = None
+    _rules: cr.RuleSet | None = None
+
+    @property
+    def rules(self) -> cr.RuleSet:
+        """rules.yaml, validated with describe() on first use in this call."""
+        if self._rules is None:
+            self._rules = cr.load_rules(self.sf, self.cfg)
+        return self._rules
 
     @property
     def scope(self) -> Scope:
@@ -59,21 +73,47 @@ class Ctx:
     def has_targets(self) -> bool:
         return any((r.get("metrics") or {}) for r in self.playbooks["roles"].values())
 
+    @property
+    def document(self) -> str | None:
+        return document_status(self.cfg)[0]
+
+    @property
+    def use_targets(self) -> bool:
+        """Playbook targets are the fallback standard: used only when no practices document is set."""
+        return self.has_targets and not self.document
+
     def standard(self) -> dict:
-        """What reps are judged against: the practices document and/or numeric playbook targets."""
-        path = practices_path(self.cfg)
-        doc = path.name if path else None
-        if doc and self.has_targets:
-            how = "Judge against the sales practices document (read it with get_sales_practices); the scorecard adds fixed targets from playbooks.yaml."
-        elif doc:
-            how = ("Judge every expectation against the sales practices document: read it with get_sales_practices and "
-                   "compare each practice to these metrics. There are no fixed targets; do not invent thresholds.")
+        """What reps are judged against, and where each kind of verdict comes from."""
+        doc, problem = document_status(self.cfg)
+        rules = self.rules.enabled
+        sources = []
+        if doc:
+            sources.append({"source": "sales practices document", "document": doc,
+                            "used_for": "expectations read with get_sales_practices and compared to the metrics"})
         elif self.has_targets:
-            how = "No practices document configured; judge against the playbook targets in the scorecard."
+            sources.append({"source": "playbook default targets", "file": "playbooks.yaml",
+                            "used_for": "the scorecard (meets / below / above per metric)"})
+        if rules:
+            kinds = Counter(r.source for r in rules)
+            sources.append({"source": "custom rules", "file": "rules.yaml", "enabled": len(rules),
+                            "by_origin": dict(kinds), "used_for": "record-level checks with their own target and verdict"})
+        if doc:
+            how = ("Judge every expectation against the sales practices document: read it with get_sales_practices "
+                   "and compare each practice to these metrics. Do not invent thresholds.")
+        elif self.has_targets:
+            how = ("No practices document is configured, so judge against the playbook default targets in the "
+                   "scorecard (basis: 'playbook default').")
         else:
-            how = ("No practices document and no targets configured: report the numbers only, without verdicts, and ask "
-                   "the user to choose a 'Sales practices document' in the extension settings.")
-        return {"practices_document": doc, "numeric_targets": self.has_targets, "how_to_judge": how}
+            how = "No practices document and no playbook targets: report the numbers only, without verdicts."
+        if rules:
+            how += (" Enabled custom rules (custom_rules) add record-level checks with their own target and verdict"
+                    + ("; match document rules to them by name/description." if doc else "."))
+        how += " For every verdict, state its basis: document (with page), playbook default, or custom rule."
+        out = {"practices_document": doc, "numeric_targets": self.use_targets, "sources": sources,
+               "how_to_judge": how, "custom_rules": self.rules.summary()}
+        if problem:
+            out["document_problem"] = problem + " Falling back to playbook targets and custom rules."
+        return out
 
 
 def _unavailable(ids, exc: Exception) -> dict:
@@ -147,6 +187,10 @@ def collect(ctx: Ctx, reps: list[Rep], w: Window, sections=ALL_SECTIONS) -> dict
             team = run("team", lambda: c.collect_team_coverage(ctx.sf, managers, w, ctx.cfg))
             for uid, v in team.items():
                 snaps[uid]["team"] = v
+    if "custom_rules" in sections and ctx.rules.enabled:
+        res = run("custom_rules", lambda: cr.evaluate_rules(ctx.sf, ctx.rules.enabled, ids, w))
+        for uid in ids:
+            snaps[uid]["custom_rules"] = res[uid]
     return snaps
 
 
@@ -154,6 +198,7 @@ class Coach:
     def __init__(self, client_factory: Callable[[dict], ReadOnlySalesforce] = build_client):
         self._client_factory = client_factory
         self._sf: ReadOnlySalesforce | None = None
+        self._suggestions: dict[str, dict] = {}  # last suggest_rules result, in memory only
 
     def ctx(self, defs: dict | None = None) -> Ctx:
         cfg = load_config()
@@ -238,7 +283,14 @@ class Coach:
         w = ctx.window(days)
         snap = collect(ctx, [rep], w)[rep.id]
         pb = ctx.playbook(rep.playbook)
-        card, gaps, unknown = scorecard(snap, pb, ctx.cfg["evaluation"]["above_margin_pct"])
+        card, gaps, unknown = ({}, [], [])
+        if ctx.use_targets:
+            card, gaps, unknown = scorecard(snap, pb, ctx.cfg["evaluation"]["above_margin_pct"])
+            for v in card.values():
+                v["basis"] = "playbook default"
+        for rid, res in (snap.get("custom_rules") or {}).items():
+            if isinstance(res, dict) and "verdict" in res:
+                res["basis"] = f"custom rule ({ctx.rules.get(rid).source})"
         unavailable = sorted(
             f"{sec}: {val.get('reason')}"
             for sec, val in _flatten_sections(snap)
@@ -248,7 +300,8 @@ class Coach:
             "playbook": {
                 "role": rep.playbook,
                 "name": pb.get("name", rep.playbook),
-                "intended_use": " ".join(str(pb.get("intended_use", "")).split()),
+                "intended_use": (f"As defined for {pb.get('name', rep.playbook)} in the sales practices document."
+                                 if ctx.document else " ".join(str(pb.get("intended_use", "")).split())),
             },
             "standard": ctx.standard(),
             "metrics": {k: v for k, v in snap.items() if not k.startswith("_")},
@@ -266,16 +319,18 @@ class Coach:
         w = ctx.window(days)
         snaps = collect(ctx, reps, w)
         margin = ctx.cfg["evaluation"]["above_margin_pct"]
-        with_targets = ctx.has_targets
+        with_targets = ctx.use_targets
         rows, gap_counter = [], Counter()
         get = lambda s, m: METRICS[m].extract(s)  # noqa: E731
         key_metrics = [
             "login_days_per_week", "calls_per_week", "emails_per_week", "meetings_per_week", "overdue_tasks",
             "stale_opps", "opps_past_close_date", "win_rate_pct", "speed_to_lead_median_hours",
         ]
+        rule_ids = [r.id for r in ctx.rules.enabled]
         for rep in reps:
             snap = snaps[rep.id]
             row = [rep.display(ctx.masked), rep.playbook] + [get(snap, m) for m in key_metrics]
+            row += _rule_cells(snap, rule_ids)
             if with_targets:
                 _, gaps, _ = scorecard(snap, ctx.playbook(rep.playbook), margin)
                 gap_counter.update(gaps)
@@ -283,6 +338,8 @@ class Coach:
             rows.append(row)
         columns = ["rep", "role", "login_days_wk", "calls_wk", "emails_wk", "meetings_wk",
                    "overdue_tasks", "stale_opps", "past_close", "win_pct", "speed_to_lead_h"]
+        if rule_ids:
+            columns += [f"{rid}_pct" for rid in rule_ids] + ["rules_not_met"]
         out = {"period": w.describe(), "names_masked": ctx.masked, "standard": ctx.standard(), "definitions": ctx.definitions}
         if with_targets:
             rows.sort(key=lambda r: (-r[-2], r[0]))
@@ -295,9 +352,115 @@ class Coach:
             "columns": columns,
             "rows": rows,
             "reps": len(reps),
-            "notes": ctx.scope.notes + ["Use evaluate_rep for the full numbers behind any row."],
+            "notes": ctx.scope.notes + ["Use evaluate_rep for the full numbers behind any row."]
+            + (["Custom rule columns are % compliance; use check_custom_rules for failed record IDs."] if rule_ids else []),
         }
         return out
+
+    # ------------------------------------------------------------- custom rules
+    def check_custom_rules(self, user: str = "", days: int | None = None, rule_id: str = "") -> dict:
+        ctx = self.ctx()
+        rs = ctx.rules
+        rules = [rs.get(rule_id)] if (rule_id or "").strip() else rs.enabled
+        w = ctx.window(days)
+        base = {"period": w.describe(), "rules_file": rs.source, "names_masked": ctx.masked}
+        if rs.errors:
+            base["invalid_rules"] = rs.errors
+        if not rules:
+            return base | {"results": [], "note": "No enabled custom rules. Use list_rules, or "
+                           "discover_business_process + suggest_rules and approve_rules with the user's approval."}
+        if (user or "").strip():
+            rep = ctx.scope.resolve(user)
+            res = cr.evaluate_rules(ctx.sf, rules, [rep.id], w)[rep.id]
+            return _clean(base | {"rep": rep.public(ctx.masked),
+                                  "results": [r.public() | {"result": res[r.id]} for r in rules]})
+        reps = ctx.scope.reps
+        res = cr.evaluate_rules(ctx.sf, rules, [r.id for r in reps], w)
+        results = []
+        for r in rules:
+            per = [(rep, res[rep.id][r.id]) for rep in reps]
+            total = cr.combine([v for _, v in per], r.target_pct)
+            by_user = [
+                {"rep": rep.display(ctx.masked)} | {k: v.get(k) for k in
+                 ("records", "passed", "failed", "pending", "compliance_pct", "verdict", "failed_record_ids", "reason")
+                 if k in v}
+                for rep, v in per if v.get("records") or v.get("available") is False
+            ]
+            by_user.sort(key=lambda x: (x.get("compliance_pct") is None, x.get("compliance_pct") or 0))
+            results.append(r.public() | {"team": total, "by_user": by_user})
+        return _clean(base | {"reps": len(reps), "results": results})
+
+    def list_rules(self) -> dict:
+        ctx = self.ctx()
+        return cr.list_all(ctx.sf, ctx.cfg)
+
+    def discover_business_process(self, objects: list[str] | None = None) -> dict:
+        ctx = self.ctx()
+        found = disc.discover(ctx.sf, objects)
+        return _clean(found)
+
+    def suggest_rules(self, objects: list[str] | None = None) -> dict:
+        ctx = self.ctx()
+        found = disc.discover(ctx.sf, objects)
+        out = disc.suggest(found)
+        existing = {r.get("id") for r in ctx.rules.raw if isinstance(r, dict)}
+        for sug in out["suggestions"]:
+            sug["already_in_rules_yaml"] = sug["id"] in existing
+        self._suggestions = {sg["id"]: sg["rule"] for sg in out["suggestions"]}
+        return _clean(out | {"based_on": {"objects": found["objects_scanned"], "notes": found["notes"]}})
+
+    def approve_rules(self, rule_ids: list[str], overrides: dict | None = None) -> dict:
+        ctx = self.ctx()
+        wanted = [str(x).strip() for x in rule_ids or []]
+        if any(r not in self._suggestions for r in wanted) and not self._suggestions:
+            # the server restarted since suggest_rules: rebuild suggestions (nothing is persisted)
+            try:
+                self._suggestions = {sg["id"]: sg["rule"] for sg in disc.suggest(disc.discover(ctx.sf))["suggestions"]}
+            except SalesforceAccessError:
+                pass
+        return cr.approve(ctx.sf, ctx.cfg, wanted, self._suggestions, overrides,
+                          rules_store.write_rules, rules_store.today())
+
+    def daily_digest(self, day: str = "yesterday", user: str = "") -> dict:
+        ctx = self.ctx()
+        w = day_window(day)
+        reps = [ctx.scope.resolve(user)] if (user or "").strip() else ctx.scope.reps
+        snaps = collect(ctx, reps, w, ("logins", "activity", "leads", "pipeline", "custom_rules"))
+        g = lambda snap, *p: _dig(snap, *p)  # noqa: E731
+        rule_ids = [r.id for r in ctx.rules.enabled]
+        columns = ["rep", "role", "logged_in", "calls", "emails", "meetings", "leads_new", "leads_contacted",
+                   "overdue_tasks_now", "opps_past_close_now", "stale_opps_now"] + (["rule_failures"] if rule_ids else [])
+        rows, failures = [], []
+        for rep in reps:
+            snap = snaps[rep.id]
+            login_days = g(snap, "adoption", "logins", "login_days")
+            row = [rep.display(ctx.masked), rep.playbook, None if login_days is None else login_days > 0,
+                   g(snap, "activity", "totals", "calls"), g(snap, "activity", "totals", "emails"),
+                   g(snap, "activity", "totals", "meetings"), g(snap, "leads", "leads_created"),
+                   g(snap, "leads", "contacted"), g(snap, "activity", "overdue_tasks_now"),
+                   g(snap, "pipeline", "past_close_date"), g(snap, "pipeline", "stale_opps")]
+            if rule_ids:
+                res = snap.get("custom_rules") or {}
+                n = 0
+                for rid in rule_ids:
+                    v = res.get(rid) or {}
+                    if v.get("failed"):
+                        n += v["failed"]
+                        failures.append({"rep": rep.display(ctx.masked), "rule": rid, "failed": v["failed"],
+                                         "failed_record_ids": v.get("failed_record_ids", [])})
+                row.append(n)
+            rows.append(row)
+        active = [r for r in rows if any(x for x in r[2:])]
+        return _clean({
+            "day": w.describe(),
+            "names_masked": ctx.masked,
+            "columns": columns,
+            "rows": active,
+            "reps_with_no_activity": [r[0] for r in rows if not any(x for x in r[2:])] if not user else [],
+            "custom_rule_failures": failures,
+            "notes": ["Day boundaries are UTC.", "'_now' columns are today's snapshot, not the day's change.",
+                      "Custom rules count records whose date field falls on this day."],
+        })
 
     def get_user_activity_log(self, user: str, days: int = 7, limit: int = 200) -> dict:
         ctx = self.ctx()
@@ -313,13 +476,13 @@ class Coach:
         rep = ctx.scope.resolve(user)
         cur_w = ctx.window(days)
         prev_w = cur_w.previous()
-        sections = ("logins", "event_monitoring", "activity", "leads", "stages", "outcomes")
+        sections = ("logins", "event_monitoring", "activity", "leads", "stages", "outcomes", "custom_rules")
         cur = collect(ctx, [rep], cur_w, sections)[rep.id]
         prev = collect(ctx, [rep], prev_w, sections)[rep.id]
         # activities_per_open_opp needs today's pipeline for both periods
         pipe = collect(ctx, [rep], cur_w, ("pipeline",))[rep.id].get("pipeline")
         cur["pipeline"] = prev["pipeline"] = pipe
-        in_playbook = set((ctx.playbook(rep.playbook).get("metrics") or {}).keys())
+        in_playbook = set((ctx.playbook(rep.playbook).get("metrics") or {}).keys()) if ctx.use_targets else set()
         trends = {}
         for name, metric in METRICS.items():
             if metric.snapshot:
@@ -329,6 +492,14 @@ class Coach:
                 continue
             t["in_playbook"] = name in in_playbook
             trends[name] = t
+        for rid, res in (cur.get("custom_rules") or {}).items():
+            before = (prev.get("custom_rules") or {}).get(rid) or {}
+            a, b = res.get("compliance_pct"), before.get("compliance_pct")
+            if a is None and b is None:
+                continue
+            change = None if a is None or b is None else round(a - b, 1)
+            direction = "n/a" if change is None else "flat" if change == 0 else "improved" if change > 0 else "worsened"
+            trends[f"custom_rule:{rid}"] = {"current": a, "previous": b, "change": change, "trend": direction}
         return _clean(
             self._header(ctx, rep, cur_w)
             | {
@@ -350,3 +521,44 @@ def _flatten_sections(snap: dict):
         yield key, val
         if key == "activity" and isinstance(val.get("account_coverage"), dict):
             yield "activity.account_coverage", val["account_coverage"]
+        if key == "custom_rules" and val.get("available") is not False:
+            for rid, rv in val.items():
+                yield f"custom_rules.{rid}", rv
+
+
+def _rule_cells(snap: dict, rule_ids: list[str]) -> list:
+    if not rule_ids:
+        return []
+    res = snap.get("custom_rules") or {}
+    if res.get("available") is False:
+        return [None] * len(rule_ids) + [None]
+    cells = [(res.get(rid) or {}).get("compliance_pct") for rid in rule_ids]
+    return cells + [sum(1 for rid in rule_ids if (res.get(rid) or {}).get("verdict") == "not met")]
+
+
+def day_window(day: str) -> Window:
+    """One UTC calendar day: 'yesterday' (default), 'today' (so far) or YYYY-MM-DD."""
+    now = datetime.now(timezone.utc)
+    key = (day or "yesterday").strip().lower()
+    if key == "today":
+        d = now.date()
+    elif key == "yesterday":
+        d = now.date() - timedelta(days=1)
+    else:
+        try:
+            d = date.fromisoformat(key)
+        except ValueError:
+            raise ValueError("day must be 'yesterday', 'today' or a date like 2026-12-10") from None
+        if d > now.date() or (now.date() - d).days > 90:
+            raise ValueError("day must be today or within the last 90 days")
+    start = datetime.combine(d, time.min, tzinfo=timezone.utc)
+    return Window(start, start + timedelta(days=1), now)
+
+
+def _dig(snap: dict, *path):
+    cur = snap
+    for p in path:
+        if not isinstance(cur, dict) or cur.get("available") is False:
+            return None
+        cur = cur.get(p)
+    return cur

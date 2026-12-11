@@ -1,14 +1,17 @@
 # sales-usage-coach
 
 A local, **read-only** MCP server that lets Claude review how each member of a sales team
-(sized for 30-40 reps) uses Salesforce. It checks usage against a role playbook (SDR, Account
-Executive, Account Manager, Sales Manager) and shows what each rep is missing.
+(sized for 30-40 reps) uses Salesforce. It checks usage against your sales practices document (optional) or default
+role targets (SDR, Account Executive, Account Manager, Sales Manager), plus **custom rules**
+such as "every Order has a dispatch plan within 1 day", and shows what each rep is missing.
 
 - Runs on your machine over stdio. Nothing is stored. A report file is written only when you
   ask Claude to save one, and only into a folder you configure.
-- Only SOQL `SELECT` queries, describe calls, and (if available) EventLogFile downloads. Every
-  one is an HTTP GET. The code has no create, update, delete or Apex path. A unit test scans
-  the source to enforce this.
+- Only SOQL `SELECT` queries (REST and Tooling API), describe calls, and (if available)
+  EventLogFile downloads. Every one is an HTTP GET. The code has no create, update, delete,
+  Apex or metadata-deploy path. A unit test scans the source to enforce this.
+- The only files it writes are reports you ask for and `rules.yaml` in the custom rules
+  folder you choose (when you approve rules). Nothing is ever written to Salesforce.
 - Tools return **aggregated numbers only**. The server never selects subjects, descriptions,
   email bodies, notes or customer contact details. `MASK_NAMES=true` replaces rep names with
   `Rep 01`, `Rep 02` and so on.
@@ -83,7 +86,7 @@ leaks, as long as you don't add the optional Manage Users permission.
 |---|---|---|
 | API Enabled | All access is via the REST API | Yes |
 | View All Users | See every user (all active users are reviewed) | Yes |
-| View Setup and Configuration | Read `GroupMember` when scoping by public group | Only if `scope.public_groups` is used |
+| View Setup and Configuration | Tooling API reads for `discover_business_process` / `suggest_rules` (active Flows, validation rules); `GroupMember` when scoping by public group | Yes for discovery (everything else works without it) |
 | View Event Log Files | Report and dashboard views, report exports | Optional (needs the Event Monitoring licence) |
 | Manage Users | Salesforce gates reading **other users'** `LoginHistory` behind it | Optional, see note |
 
@@ -101,6 +104,8 @@ leaks, as long as you don't add the optional Manage Users permission.
 | Opportunity | Read, View All | Pipeline, stages, outcomes, `OpportunityHistory`, `OpportunityFieldHistory`, `OpportunityStage` |
 | Lead | Read, View All | Lead handling |
 | Contact | Read | Visibility of activities moved to a contact when a lead converts, and of `OpportunityContactRole`. No Contact fields are selected. |
+| Order, OrderItem | Read, View All | Custom rules on orders (e.g. "order has products") and discovery |
+| Each object a custom rule uses (e.g. `Dispatch_Plan__c`, `Booking__c`) | Read, View All | Custom rules. A rule whose object or field is not readable is reported as "not found or not readable" and skipped. |
 
 Tasks and Events need no object permission. They are visible through the records they relate
 to. Private tasks with no related record are visible only with *View All Data*, which you
@@ -115,6 +120,11 @@ should **not** grant, so such tasks may be slightly undercounted.
 | Task | Type, TaskSubtype, Status, ActivityDate, CompletedDateTime, WhatId, WhoId, AccountId |
 | Event | Type, StartDateTime, WhatId, WhoId, AccountId |
 | User | Profile, Role, Manager, LastLoginDate |
+
+For custom rules, also give Read on every field a rule names (owner, date, filter, checked
+field, child lookup). For a `timing` rule on a non-date field (e.g. a `Dispatch_Plan__c` lookup
+on Order), turn on Field History Tracking for that field; the rule reads `OrderHistory`
+(`<Object>__History` for custom objects).
 
 Optional: turn on **Field History Tracking** for Opportunity `StageName`, `CloseDate` and `Amount`, and Lead `Status`. The activity log then shows each change the user made, with old and new values. Close-date
 pushes then come from `OpportunityFieldHistory`. Without it they are derived from
@@ -169,12 +179,21 @@ pushes then come from `OpportunityFieldHistory`. Without it they are derived fro
 | `masking.mask_names` | Mask rep names (`MASK_NAMES` in `.env` overrides it) |
 | `reports.output_dir` | Folder for `save_report`. Empty means saving is disabled. |
 
-### The standard: your sales practices document
-Reps are judged against the **sales practices document** (PDF) chosen in the extension settings.
-Claude reads it with `get_sales_practices` and builds a checklist of expectations per role,
-citing pages. It then compares each expectation to the rep's Salesforce numbers and marks it
-Met, Not met or "Not verifiable from Salesforce data". Claude never invents a threshold the
-document doesn't state. With no document configured, Claude reports the numbers without verdicts.
+### The standard: where verdicts come from
+Every verdict states its basis, and `standard.sources` in `evaluate_rep` / `team_summary`
+lists the sources in use:
+
+| Source | When it is used | What it judges |
+|---|---|---|
+| **Sales practices document** (PDF, Word .docx, .txt, .md) | When one is chosen in the extension settings | Claude reads it with `get_sales_practices`, builds a checklist per role citing pages, and marks each expectation Met / Not met / "Not verifiable from Salesforce data". It never invents a threshold the document doesn't state. |
+| **Playbook default targets** (`playbooks.yaml`) | Only when **no** document is set | A scorecard per rep: meets / below / above per metric, `basis: "playbook default"`. |
+| **Custom rules** (`rules.yaml`) | Always, when enabled | Record-level checks with their own target and verdict, `basis: "custom rule (manual / discovered / pdf)"`. |
+
+The document is optional. Without one, `get_sales_practices` returns "No practices document
+configured" and reviews use the playbook defaults plus custom rules. The path is read on every
+call, so a document you add or replace later in the settings is used straight away; no
+reinstall is needed. One document is supported; to combine several, merge them into one PDF
+or Word file.
 
 **Definitions come from the document too.** If the document defines "stale opportunity"
 (no activity for N days), "stale lead", the lead contact time, or the mandatory opportunity
@@ -183,16 +202,68 @@ fields, Claude passes those values to the tools (`stale_opp_days`, `stale_lead_d
 `definitions` shows which values came from the document and which are `config.yaml` defaults.
 
 ### playbooks.yaml
-By default it only maps users to a role (SDR, Account Executive, Account Manager, Sales
-Manager), so Claude applies the right part of the document. Per-user overrides come first,
-then ordered rules that match a Role or Profile name (case-insensitive "contains"), then
-`default`. Use `list_sales_users` to check the mapping.
+Maps users to a role (SDR, Account Executive, Account Manager, Sales Manager, Other user):
+per-user overrides first, then ordered rules that match a Role or Profile name
+(case-insensitive "contains"), then `default`. Use `list_sales_users` to check the mapping.
 
-*Optional, advanced:* add fixed numeric targets under a role's `metrics`
-(`{min: x}`, `{max: x}`). `evaluate_rep` then adds a scorecard: **below** (under a minimum),
-**above** (over a maximum, or 20% or more over a minimum, which is not a gap), **meets**, or **n/a**.
-`team_summary` adds gap columns. Where targets and the document disagree, Claude follows the
-document. `tests/fixtures/playbooks_with_targets.yaml` shows an example.
+Each role also has **default targets** under `metrics` (`{min: x}`, `{max: x}`), used only when
+no practices document is set. `evaluate_rep` then adds a scorecard: **below** (under a minimum),
+**above** (over a maximum, or 20% or more over a minimum, which is not a gap), **meets**, or
+**n/a**, and `team_summary` adds gap columns. With a document, the targets are ignored.
+
+### Custom rules (rules.yaml)
+Custom rules check record-level practices on any object. They live in `rules.yaml` in the
+**Custom rules folder** chosen in the extension settings, never inside the bundle. Edit the
+file by hand, or let Claude propose rules and approve them. A rule only runs when
+`enabled: true`; new and suggested rules start disabled with `target_pct: 100`.
+
+```yaml
+rules:
+  - id: order_has_dispatch_plan          # lower_snake_case, unique
+    name: Every booked Order has a dispatch plan within 1 day
+    description: Booking an order must create a Dispatch Plan (practices doc p.4).
+    enabled: true
+    source: discovered                   # manual | discovered | pdf
+    object: Order
+    owner_field: OwnerId                 # default OwnerId; or CreatedById, any lookup to User
+    date_field: CreatedDate              # puts the record in the review window (default CreatedDate)
+    filter: "Status = 'Activated'"       # optional; or {field: Status, in: [Activated, Booked]}
+    target_pct: 100                      # verdict "met" when compliance >= target
+    check:
+      type: timing                       # required_field | related_record | timing | value_rule
+      child_object: Dispatch_Plan__c
+      child_lookup_field: Order__c
+      within_days: 1                     # or within_hours
+```
+
+| Check | Fields | Passes when |
+|---|---|---|
+| `required_field` | `field` | The field is filled (checkbox: true). Use `filter` for "only at status X". |
+| `related_record` | `child_object`, `child_lookup_field` | At least one child record looks up to the record. |
+| `timing` | `field`, **or** `child_object` + `child_lookup_field` (+ `child_date_field`, default CreatedDate); `within_hours` or `within_days` | The date field, the first child, or (for a non-date field) the first field-history change comes within the limit of `date_field`. Not yet due = `pending`, not failed. |
+| `value_rule` | `field`, `operator` (`equals`, `not_equals`, `in`, `not_in`, `gt`, `gte`, `lt`, `lte`), `value` / `values` | The field matches. `gt`/`lt` only for number and date fields. Text compares ignore case. |
+
+Before any query, every object and field is checked with describe(). A bad rule is listed with
+a clear reason (e.g. "Field Order.Dispatch_Plan__c not found or not readable by the integration
+user") and the others still run. Results contain counts, % compliance, target, verdict and at
+most 20 failed record IDs: no other record content.
+
+**Discovery → suggestions → your approval**
+1. `discover_business_process()` reads the org's setup (no records): sales objects (Lead,
+   Opportunity, Account, Order) and custom objects related to them, lookups and master-detail
+   relationships, required fields, Status/Stage picklist values, active record-triggered and
+   screen Flows (trigger object and condition, objects and fields they create or update), and
+   active validation rules (error message, formula summary).
+2. `suggest_rules()` turns that into proposals with a plain-English explanation and evidence,
+   e.g. *Flow "Book Order" creates `Dispatch_Plan__c` linked to Order, so every activated Order
+   should have one within 1 day: Orders without one show where reps bypass the flow.* A screen
+   flow that always fills a field on records it creates becomes "records with this field empty
+   were created outside the flow".
+3. You pick which ones to keep; Claude calls `approve_rules(rule_ids, overrides)`, which
+   validates each rule and writes it to your `rules.yaml` with `source: discovered`, enabled.
+   Claude is instructed never to call it without your explicit approval, and Claude Desktop
+   asks before running the tool. `approve_rules` can also enable a disabled rule already in the
+   file, or add a rule you approved from the practices document (`source: pdf`).
 
 ### Metric reference
 
@@ -232,10 +303,16 @@ document. `tests/fixtures/playbooks_with_targets.yaml` shows an example.
 | `get_outcomes(user, days)` | Win rate, won/lost, deal size, cycle, new/renewal/upsell, forecast accuracy |
 | `get_role_playbook(role)` | A playbook's intended use and targets |
 | `get_sales_practices(offset, max_chars)` | Text of the sales practices document (PDF/TXT) chosen in settings; paged |
-| `evaluate_rep(user, days)` | Everything above plus the scorecard (meets/below/above per target) |
-| `team_summary(days)` | One compact row per rep, sorted by gaps, plus the most common gaps |
+| `evaluate_rep(user, days)` | Everything above plus custom-rule results, the scorecard when no document is set, and the sources verdicts are based on |
+| `team_summary(days)` | One compact row per rep with key metrics and custom-rule compliance (`<rule>_pct`, `rules_not_met`) |
 | `compare_periods(user, days)` | This period vs the previous one (improved/worsened/flat) |
 | `get_user_activity_log(user, days=7, limit=200)` | What a user did and how: timeline (user's time zone) of logins and channel, calls/emails/meetings, records created or edited, field changes (stage, amount, close date, lead status), plus work patterns. No record names or content. |
+| `check_custom_rules(user, days=30, rule_id)` | Enabled custom rules (or one) for a rep or the team: records, passed, failed, pending, % compliance, target, verdict, up to 20 failed record IDs, per-rep breakdown |
+| `list_rules()` | All rules in `rules.yaml`: enabled, source, valid (with the reason if not) |
+| `discover_business_process(objects)` | Read-only scan of objects, relationships, required fields, Status/Stage values, Flows, validation rules |
+| `suggest_rules(objects)` | Proposed rules with explanation and evidence; nothing enabled |
+| `approve_rules(rule_ids, overrides)` | Writes rules you approved to the local `rules.yaml` (never to Salesforce) |
+| `daily_digest(day, user)` | One UTC day per rep: logged in, calls/emails/meetings, new and contacted leads, overdue tasks and pipeline flags now, custom-rule failures |
 | `save_report(filename, content)` | Writes markdown to `reports.output_dir`. Only when you ask. |
 
 `user` accepts a user id, a username, or a masked label like `Rep 03`. Only users in the
@@ -264,21 +341,25 @@ start needs internet access to download them.
    ```
 2. Drag `dist\sales-usage-coach.mcpb` onto **Claude Desktop → Settings → Extensions**
    (or use Advanced settings → Install Extension...).
-3. Fill in the settings form. It has five fields, all required, and there are no files to edit:
+3. Fill in the settings form. It has six fields; only the document is optional:
    - **Salesforce My Domain** (e.g. `yourcompany--uat.sandbox.my`, sandbox first)
    - **Connected App consumer key**
    - **Connected App consumer secret** (stored by Claude Desktop in Windows Credential Manager)
    - **Integration username**
-   - **Sales practices document (PDF)**: text-based PDF (or .txt/.md); users are reviewed
-     against it.
+   - **Sales practices document (optional)**: text-based PDF, Word (.docx), .txt or .md. Users
+     are reviewed against it; leave it empty to use the playbook default targets. You can add it
+     later.
+   - **Custom rules folder**: where `rules.yaml` lives (e.g. `Documents\Sales Usage Coach`).
+     The file is created when you first approve a rule.
 
    Everything else is automatic:
    - **Who is reviewed:** every active, full-license (Standard) user, except the integration
      user. Portal, guest and automated users are skipped.
    - **Each user's role** comes from Role names containing SDR/BDR, Account Executive,
      Account Manager, or Manager/Director/VP. Everyone else is **Other user**: checked only
-     against practices the PDF sets for all users, otherwise described without a verdict.
-   - Measurement definitions come from the PDF.
+     against practices the document sets for all users and custom rules, otherwise described
+     without a verdict.
+   - Measurement definitions come from the document when it states them.
    - Saved reports go to `Documents\Sales Usage Coach Reports`, only when you ask.
 4. Enable the extension. To change anything later, open the extension's settings in Claude
    Desktop and edit the form.
@@ -293,7 +374,7 @@ start needs internet access to download them.
 > `SALES_COACH_CONFIG`/`SALES_COACH_CONFIG_DIR`); values from the form always take priority.
 
 The bundle contains only `manifest.json`, `main.py`, `pyproject.toml`, `uv.lock`, `README.md`,
-the default `config.yaml`/`playbooks.yaml` and `src/`. `.mcpbignore` excludes everything
+the default `config.yaml`/`playbooks.yaml` and `src/` (no `rules.yaml`: rules live only in your folder). `.mcpbignore` excludes everything
 else. The build script then opens the finished `.mcpb` and deletes it if it contains `.env`,
 keys, tests, reports, a venv or bundled packages. If you change dependencies, run `uv lock`
 before building, because the bundle runs with `--frozen`.
@@ -346,6 +427,12 @@ In Claude Code, the prompt is available as `/mcp__sales-usage-coach__sales_usage
 - "What did Rep 03 do in Salesforce yesterday?"
 - "How does alice@company.com use Salesforce: when does she work, mobile or web, and which objects?"
 - "Does Bob update stages after each meeting or in bulk?"
+- "Did Ali add a dispatch plan when booking orders this month?" (with a rule such as
+  `order_has_dispatch_plan`: `check_custom_rules("Ali", 30, "order_has_dispatch_plan")`)
+- "Discover how orders are booked in our org and suggest rules." Then: "Approve
+  order_has_dispatch_plan, but allow 12 hours."
+- "Which custom rules are enabled, and where did each come from?"
+- "Give me yesterday's daily digest."
 - "Save the team review as 'December team review'."
 
 ## 8. Tests
@@ -358,7 +445,10 @@ All Salesforce responses are mocked (`tests/conftest.py::FakeSF`), so the tests 
 network calls. The security tests check that only SELECT is allowed, that the source has no
 write calls, that no sensitive fields are queried, that SOQL quoting is safe, that error
 messages contain no secrets, that the integration user identity is checked, and that report
-paths are sanitised.
+paths are sanitised. They also check that Tooling API calls are SELECT-only HTTP GETs with
+validated paging URLs, that only `reports.py` and `rules_store.py` write files, and that SOQL
+and Tooling queries never select sensitive fields. Custom rules, discovery (mocked Flow and
+validation rule metadata) and suggestions are tested for every check type.
 
 ## Known limitations
 - Activity on converted leads is found through the converted contact. Speed to lead is measured
@@ -368,3 +458,10 @@ paths are sanitised.
 - Pipeline hygiene, overdue tasks and stale leads are snapshots of today, so `compare_periods`
   excludes them.
 - Public-group scope includes direct user members only (not nested groups or roles).
+- `daily_digest` days are UTC days.
+- A `timing` rule on a non-date field uses the field's first history entry; a field filled when
+  the record was created counts as set at creation.
+- Discovery reads at most 60 active flows and 80 validation rules per call (pass `objects` to
+  narrow it), and summarises formulas (fields, functions, "X required when Status = Y") rather
+  than interpreting them fully.
+- One practices document at a time.

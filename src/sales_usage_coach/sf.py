@@ -1,7 +1,7 @@
 """Read-only Salesforce access.
 
 Everything in this package talks to Salesforce through ReadOnlySalesforce, which exposes only
-SOQL SELECT queries, describe calls and EventLogFile downloads (all HTTP GET). The underlying
+SOQL SELECT queries (REST and Tooling API), describe calls and EventLogFile downloads (all HTTP GET). The underlying
 simple_salesforce client is kept private so no create/update/delete/Apex call is reachable.
 """
 from __future__ import annotations
@@ -20,6 +20,8 @@ log = logging.getLogger(__name__)
 ID_RE = re.compile(r"^[a-zA-Z0-9]{15}([a-zA-Z0-9]{3})?$")
 FIELD_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)?$")
 EVENT_LOG_ID_RE = re.compile(r"^0AT[a-zA-Z0-9]{12}([a-zA-Z0-9]{3})?$")
+NEXT_TOOLING_RE = re.compile(r"^/services/data/v\d+\.\d+/tooling/query/[A-Za-z0-9-]+$")
+MAX_TOOLING_PAGES = 50
 
 
 class AuthError(Exception):
@@ -229,6 +231,60 @@ class ReadOnlySalesforce:
             except sfe.SalesforceError as exc:
                 raise translate_error(exc, f"describe of {sobject}") from None
         return self._describe_cache[sobject]
+
+    def _get_json(self, url: str, params: dict | None, context: str) -> dict:
+        """HTTP GET on the REST API (the only verb this class uses besides query_all)."""
+        for attempt in (1, 2):
+            sf = self._client()
+            full = url if url.startswith("https://") else f"{sf.base_url}{url}"
+            resp = sf.session.get(full, headers=sf.headers, params=params, timeout=120)
+            if resp.status_code == 401:
+                self._reset()
+                if attempt == 2:
+                    raise AuthError("Salesforce session expired and re-login failed.")
+                continue
+            if resp.status_code != 200:
+                code, detail = "", f"HTTP {resp.status_code}"
+                try:
+                    body = resp.json()
+                    if isinstance(body, list) and body and isinstance(body[0], dict):
+                        code, detail = body[0].get("errorCode", ""), body[0].get("message", detail)
+                except ValueError:
+                    pass
+                if resp.status_code == 403 and not code:
+                    code = "INSUFFICIENT_ACCESS"
+                msg = f"Salesforce refused {context}: {code or 'error'}: {detail}"
+                hint = _HINTS.get(code, "")
+                if code in ("INSUFFICIENT_ACCESS", "INSUFFICIENT_ACCESS_OR_READONLY") and "tooling" in context:
+                    hint = "the integration user needs 'View Setup and Configuration' for Tooling API reads."
+                raise SalesforceAccessError(msg + (f" Likely cause: {hint}" if hint else ""), code)
+            return resp.json()
+        return {}
+
+    def describe_global(self) -> list[dict]:
+        """Object list (name, label, custom, queryable) from GET sobjects/."""
+        if "__global__" not in self._describe_cache:
+            body = self._get_json("sobjects/", None, "the global describe")
+            self._describe_cache["__global__"] = {"sobjects": body.get("sobjects", [])}
+        return self._describe_cache["__global__"]["sobjects"]
+
+    def tooling_query(self, soql: str) -> list[dict]:
+        """Run a SOQL SELECT on the Tooling API (GET tooling/query), following pages."""
+        if not re.match(r"^\s*SELECT\s", soql, re.IGNORECASE):
+            raise ValueError("Only SOQL SELECT statements are allowed.")
+        context = f"a tooling query on {_object_from_soql(soql)}"
+        body = self._get_json("tooling/query/", {"q": soql}, context)
+        records = list(body.get("records", []))
+        pages = 1
+        while not body.get("done", True) and body.get("nextRecordsUrl") and pages < MAX_TOOLING_PAGES:
+            nxt = body["nextRecordsUrl"]
+            if not NEXT_TOOLING_RE.match(nxt):
+                raise SalesforceAccessError(f"Unexpected paging URL from {context}.")
+            root = self._client().base_url.split("/services/")[0]
+            body = self._get_json(f"{root}{nxt}", None, context)
+            records += body.get("records", [])
+            pages += 1
+        return [_strip_attributes(r) for r in records]
 
     def field_names(self, sobject: str) -> set[str]:
         return {f["name"] for f in self.describe(sobject).get("fields", [])}

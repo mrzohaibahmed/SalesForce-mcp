@@ -77,7 +77,7 @@ def test_evaluate_rep_scorecard_and_unavailable(coach):
     assert out["playbook"]["role"] == "account_executive"
     card = out["scorecard"]
     assert card["login_days_per_week"]["status"] == "below"
-    assert card["overdue_tasks"] == {"value": 25, "target": "<= 10", "status": "above"}
+    assert card["overdue_tasks"] == {"value": 25, "target": "<= 10", "status": "above", "basis": "playbook default"}
     assert card["opps_past_close_date"]["status"] == "above"
     assert card["stale_opps"]["value"] == 6
     assert card["win_rate_pct"]["status"] == "n/a"
@@ -159,18 +159,31 @@ def _use_repo_playbooks(config_file):
     config_file.write_text(yaml.safe_dump(data), encoding="utf-8")
 
 
-def test_shipped_playbooks_have_no_targets_and_point_to_document(coach, config_file, monkeypatch, tmp_path):
+def test_without_document_playbook_defaults_apply_and_document_takes_over(coach, config_file, monkeypatch, tmp_path):
     _use_repo_playbooks(config_file)
     monkeypatch.delenv("SALES_COACH_PRACTICES_FILE", raising=False)
     out = coach.team_summary(28)
-    assert "target_gaps" not in out["columns"] and "most_common_target_gaps" not in out
-    assert out["standard"]["practices_document"] is None and "report the numbers only" in out["standard"]["how_to_judge"]
+    assert "target_gaps" in out["columns"]                       # no document: playbook default targets
+    std = out["standard"]
+    assert std["practices_document"] is None and std["numeric_targets"] is True
+    assert [s["source"] for s in std["sources"]] == ["playbook default targets"]
+    assert "basis" in std["how_to_judge"]
+    ev = coach.evaluate_rep("bob@x.com", 28)
+    assert all(v["basis"] == "playbook default" for v in ev["scorecard"].values())
 
+    # a document added later is used on the next call, without restarting or reinstalling
     doc = tmp_path / "Sales Practices.pdf"
     doc.write_bytes(b"%PDF-1.4")
     monkeypatch.setenv("SALES_COACH_PRACTICES_FILE", str(doc))
     ev = coach.evaluate_rep("bob@x.com", 28)
     assert "scorecard" not in ev and "gaps" not in ev
     assert ev["standard"]["practices_document"] == "Sales Practices.pdf"
-    assert "do not invent thresholds" in ev["standard"]["how_to_judge"]
+    assert [s["source"] for s in ev["standard"]["sources"]] == ["sales practices document"]
+    assert "Do not invent thresholds" in ev["standard"]["how_to_judge"]
+    assert "practices document" in ev["playbook"]["intended_use"]
+
+    # a configured but missing document falls back instead of failing
+    monkeypatch.setenv("SALES_COACH_PRACTICES_FILE", str(tmp_path / "gone.pdf"))
+    ev2 = coach.evaluate_rep("bob@x.com", 28)
+    assert "scorecard" in ev2 and "not found" in ev2["standard"]["document_problem"]
     assert ev["metrics"]["pipeline"]["open_opps"] == 6
