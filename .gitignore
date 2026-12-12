@@ -20,3 +20,6 @@ build/
 
 # Bundle build output
 *.mcpb
+
+# Executive briefing (local only)
+docs/Sales Usage Coach - Executive Briefing.pdf
